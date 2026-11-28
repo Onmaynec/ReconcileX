@@ -24,7 +24,7 @@ from urllib.request import Request, urlopen
 import boto3
 from botocore.config import Config
 
-from ops import offsite
+from ops import offsite, recovery
 from reconcilex_config import secret_value
 
 KEY_PATTERN = re.compile(
@@ -107,6 +107,7 @@ def mkdir_private(path):
 
 def backup_once(keep):
     started = time.perf_counter()
+    started_utc = utcnow()
     if keep < 1 or keep > 365:
         raise RuntimeError("BACKUP_KEEP must be between 1 and 365")
     BACKUP_ROOT.mkdir(parents=True, exist_ok=True)
@@ -152,13 +153,16 @@ def backup_once(keep):
             manifest = {
                 "schema": 1,
                 "created_utc": utcnow().isoformat(),
+                "started_utc": started_utc.isoformat(),
                 "database": {"file": "database.dump", "sha256": sha256_file(dump),
                              "bytes": dump.stat().st_size},
                 "bucket": bucket,
                 "objects": sorted(entries, key=lambda entry: entry["key"]),
             }
             write_json(staging / "manifest.json", manifest)
-            validate_snapshot(staging, require_final=False)
+            # Restore and independently validate the staging dump before marking
+            # this snapshot complete or rotating the previous good backup.
+            restore_check(staging, require_final=False)
             staging.rename(final)
             # Upload and read back every completed copy before local rotation.
             # If replication fails, this final local snapshot and all older
@@ -186,8 +190,7 @@ def validate_snapshot(path, require_final=True):
         raise RuntimeError("Invalid backup staging directory")
     with (path / "manifest.json").open("r", encoding="utf-8") as stream:
         manifest = json.load(stream)
-    if manifest.get("schema") != 1 or manifest["database"]["file"] != "database.dump":
-        raise RuntimeError("Unsupported manifest schema")
+    offsite.validate_manifest(manifest)
     dump = path / "database.dump"
     if not dump.is_file() or dump.stat().st_size != manifest["database"]["bytes"]:
         raise RuntimeError("Database dump size mismatch")
@@ -217,10 +220,10 @@ def query(sql, dbname):
                 "--tuples-only", "--no-align", "--command", sql], database=dbname)
 
 
-def restore_check(path):
+def restore_check(path, require_final=True):
     """Restore into a randomly named temporary DB, NEVER overwrite the live DB."""
     started = time.perf_counter()
-    manifest = validate_snapshot(path)
+    manifest = validate_snapshot(path, require_final=require_final)
     temporary = "reconcilex_verify_" + uuid.uuid4().hex[:12]
     created = False
     try:
@@ -228,38 +231,9 @@ def restore_check(path):
         created = True
         run(["pg_restore", "--exit-on-error", "--no-owner", "--no-acl",
              "--dbname", temporary, str(path / "database.dump")])
-        rows = query(
-            "SELECT json_build_object('key', object_key, 'sha256', file_sha256)::text "
-            "FROM import_batches UNION ALL "
-            "SELECT json_build_object('key', object_key, 'sha256', file_sha256)::text "
-            "FROM import_rejections", temporary,
-        )
-        objects = {item["key"]: item for item in manifest["objects"]}
-        for row in rows.splitlines():
-            item = json.loads(row)
-            if item["key"] not in objects or objects[item["key"]]["sha256"] != item["sha256"]:
-                raise RuntimeError("Database references an original absent from the backup")
-        mismatches = query(
-            "SELECT count(*) FROM import_batches b LEFT JOIN "
-            "(SELECT batch_id,count(*) AS n,coalesce(sum(amount_minor),0) AS total "
-            " FROM records GROUP BY batch_id) r ON r.batch_id=b.id "
-            "WHERE b.row_count <> coalesce(r.n,0) "
-            "OR b.total_minor <> coalesce(r.total,0)", temporary,
-        ).strip()
-        if mismatches != "0":
-            raise RuntimeError(f"Restored financial batches differ: {mismatches}")
-        snap_rows = query(
-            "SELECT json_build_object('content',content,'sha256',sha256)::text "
-            "FROM period_snapshots", temporary,
-        )
-        for row in snap_rows.splitlines():
-            item = json.loads(row)
-            canonical = json.dumps(item["content"], sort_keys=True, separators=(",", ":"))
-            if hashlib.sha256(canonical.encode("utf-8")).hexdigest() != item["sha256"]:
-                raise RuntimeError("Restored closed-period snapshot checksum mismatch")
+        count, checks, counts = recovery.verify_database(lambda sql: query(sql, temporary), manifest)
         print(json.dumps({"event": "restore_verified", "path": str(path),
-                          "financial_batches": len(rows.splitlines()),
-                          "period_snapshots": len(snap_rows.splitlines()),
+                          "financial_batches": count, "integrity_checks": checks, "counts": counts,
                           "duration_seconds": round(time.perf_counter()-started, 3)}), flush=True)
     finally:
         if created:
@@ -304,7 +278,7 @@ def drill_offsite(name=None):
     target_name = name or offsite.latest_snapshot_name(client=client, config=config)
     BACKUP_ROOT.mkdir(parents=True, exist_ok=True)
     temporary_name = utcnow().strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8]
-    temporary = BACKUP_ROOT / temporary_name
+    temporary = BACKUP_ROOT / (".pending-drill-" + temporary_name)
     # The path must not already exist: off-site restore never overwrites data.
     downloaded = False
     try:
@@ -312,7 +286,7 @@ def drill_offsite(name=None):
             target_name, temporary, client=client, config=config,
         )
         downloaded = True
-        restore_check(temporary)
+        restore_check(temporary, require_final=False)
     finally:
         # Do not remove another directory in the (extremely unlikely)
         # event that the randomly generated destination already exists.
@@ -320,6 +294,40 @@ def drill_offsite(name=None):
             shutil.rmtree(temporary)
     print(json.dumps({"event": "offsite_drill_verified",
                       "snapshot": target_name}), flush=True)
+
+
+def recover_into_new_target(path=None, remote_name=None, use_offsite=False):
+    started = time.monotonic()
+    wall_started = utcnow()
+    destination = recovery.settings()  # validate before external access
+    if use_offsite:
+        config = offsite.settings()
+        client = offsite.client_for(config)
+        name = remote_name or offsite.latest_snapshot_name(client=client, config=config)
+        BACKUP_ROOT.mkdir(parents=True, exist_ok=True)
+        local_name = utcnow().strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8]
+        path = BACKUP_ROOT / (".pending-recovery-" + local_name)
+        downloaded = False
+        try:
+            offsite.download_snapshot(name, path, client=client, config=config)
+            downloaded = True
+            manifest = validate_snapshot(path, require_final=False)
+            result = recovery.recover(path, manifest, destination=destination,
+                                      started=started, wall_started=wall_started)
+        finally:
+            if downloaded:
+                shutil.rmtree(path)
+    else:
+        if path is None:
+            candidates = snapshots()
+            if not candidates:
+                raise RuntimeError("No completed backups found")
+            path = candidates[-1]
+        manifest = validate_snapshot(path)
+        result = recovery.recover(path, manifest, destination=destination,
+                                  started=started, wall_started=wall_started)
+    print(json.dumps(result), flush=True)
+    return result
 
 
 def status(max_age_hours):
@@ -332,7 +340,7 @@ def status(max_age_hours):
     latest = found[-1]
     manifest_path(latest)
     metadata = json.loads((latest / "manifest.json").read_text(encoding="utf-8"))
-    created = datetime.fromisoformat(metadata["created_utc"])
+    created = datetime.fromisoformat(metadata.get("started_utc", metadata["created_utc"]))
     age_hours = (utcnow() - created).total_seconds() / 3600
     if not 0 <= age_hours <= max_age_hours:
         raise RuntimeError(f"Last successful backup is stale ({age_hours:.2f}h)")
@@ -380,14 +388,22 @@ def schedule():
     hour = int(os.getenv("BACKUP_HOUR_UTC", "3"))
     if hour < 0 or hour > 23:
         raise RuntimeError("BACKUP_HOUR_UTC must be 0..23")
+    delay = int(os.getenv("BACKUP_RETRY_MINUTES", "5"))
+    if not 1 <= delay <= 60:
+        raise RuntimeError("BACKUP_RETRY_MINUTES must be 1..60")
+    failures = 0
     while True:
         try:
             backup_once(keep)
+            failures = 0
         except Exception as exc:
             print(json.dumps({"event": "backup_failed", "message": str(exc)}),
                   file=sys.stderr, flush=True)
             send_alert("backup_failed")
-            # Keep service alive to retry, do not mark a partial snapshot successful.
+            # Retry failed backup/replication promptly (bounded), not tomorrow.
+            failures += 1
+            time.sleep(min(60, delay * (2 ** min(failures - 1, 6))) * 60)
+            continue
         now = utcnow()
         next_run = now.replace(hour=hour, minute=0, second=0, microsecond=0)
         if next_run <= now:
@@ -399,7 +415,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=(
         "once", "verify", "restore-check", "status", "schedule",
-        "offsite-sync", "offsite-verify", "offsite-drill"))
+        "offsite-sync", "offsite-verify", "offsite-drill", "recover", "offsite-recover"))
     parser.add_argument("--snapshot", type=Path)
     parser.add_argument("--remote-snapshot", type=str)
     parser.add_argument("--keep", type=int, default=int(os.getenv("BACKUP_KEEP", "7")))
@@ -418,6 +434,10 @@ def main():
             verify_offsite(args.remote_snapshot)
         elif args.command == "offsite-drill":
             drill_offsite(args.remote_snapshot)
+        elif args.command == "recover":
+            recover_into_new_target(path=args.snapshot.resolve() if args.snapshot else None)
+        elif args.command == "offsite-recover":
+            recover_into_new_target(remote_name=args.remote_snapshot, use_offsite=True)
         else:
             target = args.snapshot.resolve() if args.snapshot else (snapshots()[-1] if snapshots() else None)
             if target is None:

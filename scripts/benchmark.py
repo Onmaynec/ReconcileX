@@ -93,7 +93,7 @@ def load_db(parts):
     from sqlalchemy import insert, select, func
     from app.db import SessionLocal
     from app.models import ImportBatch, ImportProfile, Period, Record, Source, User
-    from app.storage import put_original
+    from app.storage import lock_original_writes, put_original
 
     started = time.perf_counter()
     token = uuid.uuid4().hex[:12]
@@ -120,8 +120,9 @@ def load_db(parts):
         t0 = time.perf_counter()
         digest = hashlib.sha256(data).hexdigest()
         key = f"originals/{src_id}/{digest}"
-        put_original(key, data)
         with SessionLocal.begin() as db:
+            lock_original_writes(db)
+            put_original(key, data)
             batch = ImportBatch(
                 source_id=src_id, period_id=per_id, profile_id=pro_id,
                 file_sha256=digest, object_key=key,

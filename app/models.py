@@ -203,11 +203,26 @@ class ReconcileJob(Base):
     rules_snapshot = Column(JSON, nullable=False)
     state = Column(String(16), nullable=False, default="queued")
     attempts = Column(Integer, nullable=False, default=0)
-    lease_until = Column(DateTime(timezone=True), nullable=True)
+    lease_until = Column(DateTime(timezone=True), nullable=True)  # legacy claim expiry/fallback
+    available_at = Column(DateTime(timezone=True), nullable=True)
+    retry_count = Column(Integer, nullable=False, default=0, server_default=text("0"))
     error = Column(Text, nullable=True)
     created_by = Column(Uuid(as_uuid=True), ForeignKey("users.id"), nullable=False)
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
-    __table_args__ = (UniqueConstraint("period_id", "idempotency_key", name="uq_job_key"),)
+    __table_args__ = (
+        UniqueConstraint("period_id", "idempotency_key", name="uq_job_key"),
+        Index("ix_jobs_dispatch", "state", "available_at", "created_at"),
+    )
+
+
+class JobLease(Base):
+    """Separate row: heartbeats must not wait on the financial job transaction."""
+    __tablename__ = "reconcile_job_leases"
+    job_id = Column(Uuid(as_uuid=True), ForeignKey("reconcile_jobs.id", ondelete="CASCADE"),
+                    primary_key=True)
+    token = Column(Uuid(as_uuid=True), nullable=False)
+    heartbeat_at = Column(DateTime(timezone=True), nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
 
 
 class AuditEvent(Base):
