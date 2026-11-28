@@ -121,4 +121,6 @@ def test_security_headers_are_present_on_public_health_response():
 
 
 def test_openapi_version_matches_release():
-    assert app.version == "0.8.0"
+    from pathlib import Path
+    version = (Path(__file__).resolve().parents[1] / "VERSION").read_text(encoding="utf-8").strip()
+    assert app.version == app.openapi()["info"]["version"] == version

@@ -13,3 +13,6 @@ demo-output/
 
 certs/
 backups/
+
+secrets/
+.ci-secrets/

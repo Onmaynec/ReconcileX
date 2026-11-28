@@ -27,14 +27,16 @@ jobs:
       RISK_THRESHOLD_MINOR: 50000
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
       - run: pip install ruff==0.11.5
-      - run: ruff check app tests scripts ops --select E4,E7,E9,F821,F822,F823
-      - run: python -m compileall -q app migrations tests ops
+      - run: ruff check app tests scripts ops migrations reconcilex_config.py --select E4,E7,E9,F821,F822,F823
+      - run: python -m compileall -q app migrations tests ops scripts reconcilex_config.py
       - name: Test v0.3 to v0.4 schema upgrade
         run: |
           alembic upgrade 0003_exceptions
@@ -49,6 +51,8 @@ jobs:
       - run: python -m app.demo_import --rows 120
       - run: python -m app.demo_import --rows 120
       - run: python -m pytest -q
+      - name: Verify v0.8.0 to v0.9.0 upgrade without financial data loss
+        run: python -m scripts.verify_upgrade --from-tag v0.8.0
       - name: Synthetic preview and database throughput protocol
         run: python -m scripts.benchmark --external 1000 --internal 1250 --preview 20000 --trials 3 --db-load --output /tmp/reconcilex-perf.json
       - uses: actions/upload-artifact@v4
@@ -102,7 +106,6 @@ jobs:
           DB_PASSWORD: local-ci-database-password
           S3_ACCESS_KEY: reconcilex-local
           S3_SECRET_KEY: local-ci-object-secret-password
-          JWT_SECRET: test-only-secret-with-32-or-more-characters-123456789
       - name: Validate optional TLS deployment override
         run: docker compose -f compose.yaml -f compose.tls.yaml config -q
         env:
@@ -111,8 +114,47 @@ jobs:
           S3_SECRET_KEY: local-ci-object-secret-password
           JWT_SECRET: test-only-secret-with-32-or-more-characters-123456789
 
+      - name: Prepare disposable file-backed deployment secrets
+        id: prepare_secrets
+        run: |
+          umask 077
+          mkdir -m 700 .ci-secrets
+          printf %s 'ci-db-password-@:/%' > .ci-secrets/db_password
+          printf %s 'ci-jwt-secret-with-more-than-thirty-two-characters' > .ci-secrets/jwt_secret
+          printf %s 'ci-s3-access' > .ci-secrets/s3_access_key
+          printf %s 'ci-s3-secret-key-value' > .ci-secrets/s3_secret_key
+          printf %s 'ci-offsite-access' > .ci-secrets/offsite_access_key
+          printf %s 'ci-offsite-secret-key' > .ci-secrets/offsite_secret_key
+          printf %s 'ci-offsite-hmac-key-with-at-least-thirty-two-characters' > .ci-secrets/offsite_hmac_key
+          # Compose mounts individual files read-only; non-root services need read access.
+          # The enclosing host directory is accessible only to the runner.
+          chmod 444 .ci-secrets/*
+          echo "DB_PASSWORD_FILE=$GITHUB_WORKSPACE/.ci-secrets/db_password" >> "$GITHUB_ENV"
+          echo "JWT_SECRET_FILE=$GITHUB_WORKSPACE/.ci-secrets/jwt_secret" >> "$GITHUB_ENV"
+          echo "S3_ACCESS_KEY_FILE=$GITHUB_WORKSPACE/.ci-secrets/s3_access_key" >> "$GITHUB_ENV"
+          echo "S3_SECRET_KEY_FILE=$GITHUB_WORKSPACE/.ci-secrets/s3_secret_key" >> "$GITHUB_ENV"
+          echo "OFFSITE_S3_ACCESS_KEY_FILE=$GITHUB_WORKSPACE/.ci-secrets/offsite_access_key" >> "$GITHUB_ENV"
+          echo "OFFSITE_S3_SECRET_KEY_FILE=$GITHUB_WORKSPACE/.ci-secrets/offsite_secret_key" >> "$GITHUB_ENV"
+          echo "OFFSITE_MANIFEST_HMAC_KEY_FILE=$GITHUB_WORKSPACE/.ci-secrets/offsite_hmac_key" >> "$GITHUB_ENV"
+      - name: Validate file-backed secret deployment profiles
+        run: |
+          for tls in "" "-f compose.tls.yaml"; do
+            docker compose -f compose.yaml -f compose.secrets.yaml $tls config -q
+            docker compose -f compose.yaml -f compose.secrets.yaml -f compose.offsite.yaml $tls config -q
+            docker compose -f compose.yaml -f compose.secrets.yaml -f compose.offsite.yaml -f compose.offsite.secrets.yaml $tls config -q
+          done
+          docker compose -f compose.yaml -f compose.secrets.yaml config --format json | python -c 'import json,sys; services=json.load(sys.stdin)["services"]; assert all(not services[n]["environment"]["DATABASE_URL"] and not services[n]["environment"]["DB_PASSWORD"] and services[n]["environment"]["DB_PASSWORD_FILE"]=="/run/secrets/db_password" for n in ("api","migrate","worker")); assert not services["backup"]["environment"]["PGPASSWORD"]'
+        env:
+          OFFSITE_S3_ENDPOINT: https://offsite.example.invalid
+          OFFSITE_S3_BUCKET: reconcilex-ci-remote
+          OFFSITE_S3_ACCESS_KEY: separate-test-key
+          OFFSITE_S3_SECRET_KEY: separate-test-secret
+          OFFSITE_MANIFEST_HMAC_KEY: test-only-signing-secret-with-32-characters
+
       - name: Validate optional encrypted off-site deployment
-        run: docker compose -f compose.yaml -f compose.offsite.yaml config -q
+        run: |
+          docker compose -f compose.yaml -f compose.offsite.yaml config -q
+          docker compose -f compose.yaml -f compose.offsite.yaml -f compose.tls.yaml config -q
         env:
           DB_PASSWORD: local-ci-database-password
           S3_ACCESS_KEY: reconcilex-local
@@ -125,29 +167,25 @@ jobs:
           OFFSITE_MANIFEST_HMAC_KEY: test-only-signing-secret-with-32-characters
 
       - name: Build runtime image
-        run: docker compose build api worker backup
-        env:
-          DB_PASSWORD: local-ci-database-password
-          S3_ACCESS_KEY: reconcilex-local
-          S3_SECRET_KEY: local-ci-object-secret-password
-          JWT_SECRET: test-only-secret-with-32-or-more-characters-123456789
+        run: docker compose -f compose.yaml -f compose.secrets.yaml build api worker backup
 
-      - name: Smoke test the complete Compose stack
+      - name: Smoke test the complete Compose stack with mounted secrets
         run: |
-          docker compose up -d --wait --wait-timeout 180
+          dc="docker compose -f compose.yaml -f compose.secrets.yaml"
+          $dc up -d --wait --wait-timeout 180
           curl --retry 20 --retry-all-errors --retry-delay 2 --max-time 5 --fail --silent --show-error http://127.0.0.1:8000/health/ready
-          docker compose run --rm api python -m app.seed
-          docker compose run --rm api python -m app.demo_import --rows 120
-          docker compose run --rm api python -m app.demo_import --rows 120
-          docker compose run --rm backup once
-          docker compose run --rm backup verify
-          docker compose run --rm backup restore-check
-          docker compose run --rm backup status --max-age-hours 36
+          $dc run --rm api python -c 'from app.api import app; assert app.version == "0.9.0"'
+          $dc run --rm api python -m app.seed
+          $dc run --rm api python -m app.demo_import --rows 120
+          $dc run --rm api python -m app.demo_import --rows 120
+          curl --fail --silent --show-error -H 'Content-Type: application/json' \
+            --data '{"username":"operator","password":"demo-test-password"}' http://127.0.0.1:8000/api/v1/auth/token \
+            | python -c 'import json,sys; assert json.load(sys.stdin)["access_token"]'
+          $dc run --rm backup once
+          $dc run --rm backup verify
+          $dc run --rm backup restore-check
+          $dc run --rm backup status --max-age-hours 36
         env:
-          DB_PASSWORD: local-ci-database-password
-          S3_ACCESS_KEY: reconcilex-local
-          S3_SECRET_KEY: local-ci-object-secret-password
-          JWT_SECRET: test-only-secret-with-32-or-more-characters-123456789
           DEMO_PASSWORD: demo-test-password
       - name: TLS proxy smoke and per-client login throttling
         run: |
@@ -156,7 +194,7 @@ jobs:
           openssl req -x509 -nodes -newkey rsa:2048 -days 1 \
             -keyout certs/privkey.pem -out certs/fullchain.pem \
             -subj "/CN=localhost"
-          docker compose -f compose.yaml -f compose.tls.yaml up -d tls-proxy
+          docker compose -f compose.yaml -f compose.secrets.yaml -f compose.tls.yaml up -d tls-proxy
           curl --insecure --retry 20 --retry-all-errors --retry-delay 2 \
             --max-time 5 --fail --silent --show-error https://localhost/health/ready
           headers=$(curl --insecure -sS -D - -o /dev/null https://localhost/health/ready)
@@ -175,24 +213,14 @@ jobs:
           test "$last_status" = "429"
           rm -rf certs
         env:
-          DB_PASSWORD: local-ci-database-password
-          S3_ACCESS_KEY: reconcilex-local
-          S3_SECRET_KEY: local-ci-object-secret-password
-          JWT_SECRET: test-only-secret-with-32-or-more-characters-123456789
           TRUSTED_HOSTS: localhost,127.0.0.1
       - name: Collect Compose diagnostics
-        if: failure()
-        run: docker compose -f compose.yaml -f compose.tls.yaml logs --no-color --tail=150
-        env:
-          DB_PASSWORD: local-ci-database-password
-          S3_ACCESS_KEY: reconcilex-local
-          S3_SECRET_KEY: local-ci-object-secret-password
-          JWT_SECRET: test-only-secret-with-32-or-more-characters-123456789
+        if: failure() && steps.prepare_secrets.outcome == 'success'
+        run: docker compose -f compose.yaml -f compose.secrets.yaml -f compose.tls.yaml logs --no-color --tail=150
+        continue-on-error: true
       - name: Tear down smoke stack
+        if: always() && steps.prepare_secrets.outcome == 'success'
+        run: docker compose -f compose.yaml -f compose.secrets.yaml -f compose.tls.yaml down -v
+      - name: Remove disposable secrets
         if: always()
-        run: docker compose -f compose.yaml -f compose.tls.yaml down -v
-        env:
-          DB_PASSWORD: local-ci-database-password
-          S3_ACCESS_KEY: reconcilex-local
-          S3_SECRET_KEY: local-ci-object-secret-password
-          JWT_SECRET: test-only-secret-with-32-or-more-characters-123456789
+        run: rm -rf .ci-secrets certs

@@ -11,6 +11,7 @@ import uuid
 import zipfile
 from xml.etree.ElementTree import ParseError
 from datetime import date
+from pathlib import Path
 from datetime import datetime, timezone
 from typing import Literal
 from uuid import UUID
@@ -76,7 +77,7 @@ def transaction(db):
 
 
 app = FastAPI(
-    title="ReconcileX API", version="0.8.0",
+    title="ReconcileX API", version=(Path(__file__).resolve().parents[1] / "VERSION").read_text(encoding="utf-8").strip(),
     description="Auditable reconciliation for synthetic bank statements and internal ledgers.",
 )
 log = configure_logging()

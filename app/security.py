@@ -2,6 +2,7 @@ import ipaddress
 import os
 from datetime import datetime, timedelta, timezone
 import jwt
+from reconcilex_config import secret_value
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError, VerificationError
 from fastapi import Depends, HTTPException
@@ -27,10 +28,15 @@ def verify_password(value, hashed):
         return False
 
 
-def token_for(user):
-    secret = os.getenv("JWT_SECRET")
+def jwt_secret():
+    secret = secret_value("JWT_SECRET", required=True)
     if not secret or len(secret) < 32:
         raise RuntimeError("JWT_SECRET must be set and contain at least 32 characters")
+    return secret
+
+
+def token_for(user):
+    secret = jwt_secret()
     payload = {
         "sub": str(user.id), "ver": int(user.token_epoch or 0),
         "iat": datetime.now(timezone.utc),
@@ -86,7 +92,7 @@ def current_user(
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise HTTPException(401, "Authentication required")
     try:
-        payload = jwt.decode(credentials.credentials, os.environ["JWT_SECRET"], algorithms=["HS256"])
+        payload = jwt.decode(credentials.credentials, jwt_secret(), algorithms=["HS256"])
         from uuid import UUID
         user = db.get(User, UUID(payload["sub"]))
     except (jwt.PyJWTError, KeyError, ValueError, TypeError):
