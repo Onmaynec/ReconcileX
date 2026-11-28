@@ -34,7 +34,7 @@ from app.importer import MAX_BYTES, inspect_file
 from app.models import (
     AuditEvent, AuthAttempt, ImportBatch, ImportProfile, ImportRejection,
     IssueAssignment, MatchGroup, MatchMember, PeriodSnapshot,
-    MatchRule, Period, Record, ReconcileIssue, ReconcileJob, Source,
+    MatchRule, Period, Record, ReconcileIssue, ReconcileJob, JobLease, Source,
     SourceGrant, User,
 )
 from app.request_context import request_id
@@ -48,7 +48,7 @@ from app.service import (
     create_manual_group, current_rules, ensure_period_source_access,
     locked_period, reopen_period, submit_job,
 )
-from app.storage import get_original, put_original
+from app.storage import get_original, put_original, lock_original_writes
 
 def valid_trusted_hosts(raw):
     """Parse explicit deployment hosts; '*' defeats Host-header validation."""
@@ -584,6 +584,7 @@ def retain_rejected_import(db, source_id, period_id, profile_id, user, data, res
     if old:
         return old
     object_key = f"rejected/{source_id}/{result['sha256']}"
+    lock_original_writes(db)
     put_original(object_key, data)
     rejected = ImportRejection(
         source_id=source_id, period_id=period_id, profile_id=profile_id,
@@ -712,6 +713,7 @@ def import_commit(
                         headers={"X-Rejection-ID": str(rejected.id)})
             del keys, key_lines
             object_key = f"originals/{source_id}/{file_sha}"
+            lock_original_writes(db)
             put_original(object_key, data)
             batch = ImportBatch(
                 source_id=source_id, profile_id=profile_id, period_id=period_id,
@@ -829,7 +831,11 @@ def job_status(job_id: UUID, user=Depends(current_user), db=Depends(get_db)):
     # Only the submitting user or an administrator can read job metadata.
     if job.created_by != user.id and user.role != "admin":
         raise HTTPException(403, "Job not accessible")
-    return {"id": str(job.id), "state": job.state, "attempts": job.attempts, "error": job.error}
+    lease = db.get(JobLease, job.id)
+    return {"id": str(job.id), "state": job.state, "attempts": job.attempts, "error": job.error,
+            "retry_count": job.retry_count, "available_at": job.available_at,
+            "heartbeat_at": lease.heartbeat_at if lease else None,
+            "lease_until": lease.expires_at if lease else job.lease_until}
 
 
 @app.post("/api/v1/reconciliation/jobs/{job_id}/retry")
@@ -844,11 +850,12 @@ def retry_job(job_id: UUID, user=Depends(current_user), db=Depends(get_db)):
         for rule in job.rules_snapshot:
             ensure_source(db, user, UUID(rule["source_id"]))
         locked_period(db, job.period_id)
-        if job.state != "failed":
-            raise HTTPException(409, "Only failed jobs may be retried")
+        if job.state not in {"failed", "dead_letter"}:
+            raise HTTPException(409, "Only failed or dead-letter jobs may be retried")
         job.state = "queued"
         job.error = None
-        job.lease_until = None
+        job.lease_until = job.available_at = None
+        job.retry_count = 0
         audit(db, user, "job.retried", "ReconcileJob", job.id)
         return {"id": str(job.id), "state": job.state}
 

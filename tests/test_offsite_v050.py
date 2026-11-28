@@ -232,9 +232,10 @@ def test_offsite_drill_uses_random_temporary_folder_and_cleans_up(isolated, monk
     snapshot, manifest = sample_snapshot(root)
     offsite.upload_snapshot(snapshot, manifest, client=fake, config=conf)
     observed = []
-    def checked_restore(path):
+    def checked_restore(path, require_final=True):
         assert path != snapshot
-        assert backup.validate_snapshot(path) == manifest
+        assert not require_final
+        assert backup.validate_snapshot(path, require_final=require_final) == manifest
         observed.append(path)
     monkeypatch.setattr(backup, "restore_check", checked_restore)
     backup.drill_offsite(snapshot.name)
@@ -267,6 +268,7 @@ def test_offsite_failure_prevents_local_retention(isolated, monkeypatch):
             return Empty()
 
     monkeypatch.setattr(backup, "run", pretend_dump)
+    monkeypatch.setattr(backup, "restore_check", lambda path, require_final=True: backup.validate_snapshot(path, require_final=require_final))
     monkeypatch.setattr(backup, "s3", lambda: EmptyS3())
     monkeypatch.setattr(backup, "replicate_all", lambda: (_ for _ in ()).throw(
         RuntimeError("offsite unavailable")))
@@ -323,3 +325,32 @@ def test_offsite_recovers_without_original_local_snapshot(isolated):
                                           client=fake, config=conf)
     assert recovered["database"]["sha256"] == manifest["database"]["sha256"]
     assert (destination / "objects" / manifest["objects"][0]["key"]).is_file()
+
+
+def test_required_compliance_object_lock_fails_closed(isolated, monkeypatch):
+    from datetime import timedelta
+    from dataclasses import replace
+    root, fake, conf = isolated
+    snapshot, manifest = sample_snapshot(root)
+    locked = replace(conf, min_retention_days=30)
+    monkeypatch.setattr(fake, "get_bucket_versioning", lambda **kwargs: {"Status": "Enabled"}, raising=False)
+    monkeypatch.setattr(fake, "get_object_lock_configuration", lambda **kwargs: {
+        "ObjectLockConfiguration": {"ObjectLockEnabled": "Enabled",
+                                    "Rule": {"DefaultRetention": {"Mode": "GOVERNANCE", "Days": 60}}}},
+        raising=False)
+    with pytest.raises(RuntimeError, match="COMPLIANCE"):
+        offsite.upload_snapshot(snapshot, manifest, client=fake, config=locked)
+    assert not fake.objects
+    monkeypatch.setattr(fake, "get_object_lock_configuration", lambda **kwargs: {
+        "ObjectLockConfiguration": {"ObjectLockEnabled": "Enabled",
+                                    "Rule": {"DefaultRetention": {"Mode": "COMPLIANCE", "Days": 60}}}})
+    head = fake.head_object
+    def retained(**kwargs):
+        return {**head(**kwargs), "ObjectLockMode": "COMPLIANCE",
+                "ObjectLockRetainUntilDate": datetime.now(timezone.utc) + timedelta(days=60)}
+    monkeypatch.setattr(fake, "head_object", retained)
+    offsite.upload_snapshot(snapshot, manifest, client=fake, config=locked)
+    assert offsite.verify_snapshot(snapshot.name, client=fake, config=locked) == manifest
+    monkeypatch.setattr(fake, "head_object", head)
+    with pytest.raises(RuntimeError, match="retention"):
+        offsite.verify_snapshot(snapshot.name, client=fake, config=locked)

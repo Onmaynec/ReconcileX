@@ -21,15 +21,19 @@ def run_python(folder, env, *args):
     subprocess.run([sys.executable, *args], cwd=folder, env=env, check=True)
 
 
-def fingerprint(engine, originals):
+def fingerprint(engine, originals, previous_columns=None):
     tables = {}
     with engine.connect() as connection:
-        for table in sorted(inspect(connection).get_table_names()):
+        for table in sorted(previous_columns or inspect(connection).get_table_names()):
             if table == "alembic_version":
                 continue  # schema revision changes; application data must not
             name = connection.dialect.identifier_preparer.quote(table)
+            projection = "*"
+            if previous_columns:
+                projection = ", ".join(connection.dialect.identifier_preparer.quote(column)
+                                       for column in previous_columns[table])
             rows = connection.execute(text(
-                f"SELECT to_jsonb(t)::text FROM {name} AS t ORDER BY to_jsonb(t)::text"
+                f"SELECT to_jsonb(t)::text FROM (SELECT {projection} FROM {name}) AS t ORDER BY to_jsonb(t)::text"
             )).scalars().all()
             tables[table] = {
                 "rows": len(rows),
@@ -91,13 +95,23 @@ def verify(from_tag):
 from sqlalchemy import select
 from app.db import SessionLocal
 from app.models import Period, User
-from app.service import close_period
+from app.service import close_period, submit_job
+from app.worker import run_once
 with SessionLocal.begin() as db:
     period = db.scalar(select(Period).where(Period.name == "2026-08"))
     controller = db.scalar(select(User).where(User.username == "controller"))
     close_period(db, period.id, controller)
+    operator = db.scalar(select(User).where(User.username == "operator"))
+    other_period = db.scalar(select(Period).where(Period.name == "2026-09"))
+    submit_job(db, other_period.id, "upgrade-queued-old-job", operator)
 """)
-            before = fingerprint(engine, originals)
+            with engine.connect() as connection:
+                schema = inspect(connection)
+                previous_columns = {
+                    table: [col["name"] for col in schema.get_columns(table)]
+                    for table in schema.get_table_names() if table != "alembic_version"
+                }
+            before = fingerprint(engine, originals, previous_columns)
             secret = temp / "database-url"
             secret.write_text(database_uri, encoding="utf-8")
             secret.chmod(0o600)
@@ -116,7 +130,10 @@ with engine.connect() as connection:
     assert connection.execute(text("SELECT count(*) FROM records")).scalar_one() == 120
     assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == ScriptDirectory.from_config(Config("alembic.ini")).get_current_head()
 """)
-            assert fingerprint(engine, originals) == before, "Upgrade changed existing records or originals"
+            assert fingerprint(engine, originals, previous_columns) == before, "Upgrade changed existing records or originals"
+            with engine.connect() as connection:
+                assert connection.execute(text("SELECT count(*) FROM reconcile_job_leases")).scalar_one() == 0
+                assert connection.execute(text("SELECT retry_count FROM reconcile_jobs WHERE idempotency_key = 'upgrade-queued-old-job'")).scalar_one() == 0
             print(json.dumps({"event": "upgrade_verified", "from": from_tag,
                               "to": (ROOT / "VERSION").read_text().strip(),
                               "records": before["tables"]["records"]["rows"],
@@ -133,5 +150,5 @@ with engine.connect() as connection:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--from-tag", default="v0.9.0")
+    parser.add_argument("--from-tag", default="v0.10.0")
     verify(parser.parse_args().from_tag)

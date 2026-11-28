@@ -37,6 +37,7 @@ class Settings:
     encryption: str
     kms_key: str | None
     manifest_hmac_key: str
+    min_retention_days: int = 0
 
 
 def configured():
@@ -81,12 +82,15 @@ def settings():
         raise RuntimeError("OFFSITE_S3_KMS_KEY_ID required for KMS encryption")
     if len(manifest_key) < 32:
         raise RuntimeError("Off-site manifest HMAC key must have at least 32 characters")
+    retention = int(os.getenv("OFFSITE_MIN_RETENTION_DAYS", "0"))
+    if not 0 <= retention <= 3650:
+        raise RuntimeError("OFFSITE_MIN_RETENTION_DAYS must be 0..3650")
     return Settings(
         endpoint=endpoint, bucket=os.environ["OFFSITE_S3_BUCKET"],
         access_key=access, secret_key=secret,
         region=os.getenv("OFFSITE_S3_REGION", "us-east-1"),
         prefix=prefix, encryption=encryption, kms_key=kms,
-        manifest_hmac_key=manifest_key,
+        manifest_hmac_key=manifest_key, min_retention_days=retention,
     )
 
 
@@ -126,6 +130,10 @@ def validate_manifest(manifest):
         when = datetime.fromisoformat(manifest["created_utc"])
         if when.tzinfo is None or when.utcoffset() is None:
             raise ValueError("Timezone missing")
+        if "started_utc" in manifest:
+            started = datetime.fromisoformat(manifest["started_utc"])
+            if started.tzinfo is None or started > when:
+                raise ValueError("Invalid backup start")
     except (KeyError, TypeError, ValueError) as exc:
         raise RuntimeError("Invalid manifest creation timestamp") from exc
     seen = set()
@@ -174,7 +182,24 @@ def head_or_none(client, config, key):
         raise
 
 
+def require_bucket_retention(client, config):
+    if not config.min_retention_days:
+        return
+    if client.get_bucket_versioning(Bucket=config.bucket).get("Status") != "Enabled":
+        raise RuntimeError("Off-site Object Lock requires bucket versioning")
+    lock = client.get_object_lock_configuration(Bucket=config.bucket).get("ObjectLockConfiguration", {})
+    default = lock.get("Rule", {}).get("DefaultRetention", {})
+    days = int(default.get("Days", 0)) + 365 * int(default.get("Years", 0))
+    if lock.get("ObjectLockEnabled") != "Enabled" or default.get("Mode") != "COMPLIANCE" or days < config.min_retention_days:
+        raise RuntimeError("Off-site bucket needs COMPLIANCE Object Lock with sufficient retention")
+
+
 def require_encryption(head, config):
+    if config.min_retention_days:
+        expiry = head.get("ObjectLockRetainUntilDate")
+        if (head.get("ObjectLockMode") != "COMPLIANCE" or not expiry
+                or expiry.tzinfo is None or expiry <= datetime.now(timezone.utc)):
+            raise RuntimeError("Off-site object lacks active COMPLIANCE retention")
     if head.get("ServerSideEncryption") != config.encryption:
         raise RuntimeError("Off-site object is missing required server-side encryption")
     if config.encryption == "aws:kms" and head.get("SSEKMSKeyId") != config.kms_key:
@@ -241,6 +266,7 @@ def read_manifest(client, config, name):
 def verify_snapshot(name, expected=None, full=True, client=None, config=None):
     config = config or settings()
     client = client or client_for(config)
+    require_bucket_retention(client, config)
     manifest = read_manifest(client, config, name)
     if expected is not None and manifest != validate_manifest(expected):
         raise RuntimeError("Off-site manifest does not match local snapshot")
@@ -267,6 +293,7 @@ def encryption_args(config):
 def upload_snapshot(snapshot, manifest, client=None, config=None):
     config = config or settings()
     client = client or client_for(config)
+    require_bucket_retention(client, config)
     manifest = validate_manifest(manifest)
     name = snapshot.name
     raw = (snapshot / "manifest.json").read_bytes()
@@ -324,6 +351,10 @@ def download_snapshot(name, destination, client=None, config=None):
         for relative, length, digest in object_descriptors(manifest):
             target = destination / relative
             key = key_for(config, name, relative)
+            head = head_or_none(client, config, key)
+            if head is None or head.get("ContentLength") != length:
+                raise RuntimeError("Remote object missing or truncated")
+            require_encryption(head, config)
             size, actual = stream_object(client, config, key, target)
             if size != length or actual != digest:
                 raise RuntimeError("Downloaded off-site object checksum mismatch")
@@ -372,7 +403,7 @@ def check_recent(local_snapshot, hours, client=None, config=None):
         local_snapshot.name, expected=manifest, full=False,
         client=client, config=config,
     )
-    created = datetime.fromisoformat(verified["created_utc"])
+    created = datetime.fromisoformat(verified.get("started_utc", verified["created_utc"]))
     age = (datetime.now(timezone.utc) - created).total_seconds() / 3600
     if not 0 <= age <= hours:
         raise RuntimeError(f"Off-site snapshot is stale ({age:.2f}h)")

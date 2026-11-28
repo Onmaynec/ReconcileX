@@ -14,7 +14,7 @@ from app.db import SessionLocal
 from app.importer import inspect_file
 from app.models import ImportBatch, ImportProfile, Period, Record, Source, User
 from app.service import audit, locked_period
-from app.storage import put_original
+from app.storage import lock_original_writes, put_original
 from scripts.generate_demo import FORMATS, create_csv, create_xlsx
 
 
@@ -66,6 +66,7 @@ def load_one(spec, count, operator):
         # All batches are disjoint by source, kind, month and synthetic reference.
         # Unique database keys still provide a final transactional safety barrier.
         object_key = f"originals/{source.id}/{result['sha256']}"
+        lock_original_writes(db)
         put_original(object_key, data)
         batch = ImportBatch(
             source_id=source.id, period_id=period.id,
