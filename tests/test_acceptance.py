@@ -1079,3 +1079,91 @@ def test_v070_capped_reverse_candidates_mark_all_ambiguous_external_rows(setup):
             Record.period_id == ids["period"],
             Record.kind == "external")).all()
         assert issue_ids == set(externals)
+
+
+def test_v010_cursor_and_csv_export_are_scoped_and_stable(setup):
+    ids, tokens = setup
+    payload = fixture_lines(*[(f"ROW-{i}", "2026-09-15", "0.01") for i in range(13)],
+                            ("=SUM(1)", "2026-09-15", "-1.00"))
+    assert import_rows(ids, tokens, "external", payload).status_code == 200
+    assert import_rows(ids, tokens, "internal", payload + "OTHER,2026-09-16,2.00\n").status_code == 200
+    params = {"source_id": str(ids["source"]), "period_id": str(ids["period"]), "limit": 5}
+    path = "/api/v1/records"
+    all_rows = []
+    cursor = None
+    while True:
+        r = client.get(path, params={**params, **({"cursor": cursor} if cursor else {})},
+                       headers=headers(tokens))
+        assert r.status_code == 200, r.text
+        all_rows.extend(r.json())
+        cursor = r.headers.get("X-Next-Cursor")
+        if not cursor:
+            break
+    assert len(all_rows) == len({r["id"] for r in all_rows}) == 29
+    assert [(r["booked_date"], r["id"]) for r in all_rows] == sorted(
+        (r["booked_date"], r["id"]) for r in all_rows)
+    first = client.get(path, params=params, headers=headers(tokens))
+    cursor = first.headers["X-Next-Cursor"]
+    for wrong in ({"kind": "external"}, {"source_id": str(ids["euro"])},
+                  {"cursor": "not-a-cursor"}, {"offset": 5}):
+        assert client.get(path, params={**params, "cursor": cursor, **wrong},
+                          headers=headers(tokens)).status_code == 400
+    second = client.get(path, params={**params, "cursor": cursor}, headers=headers(tokens))
+    offset = client.get(path, params={**params, "offset": 5}, headers=headers(tokens))
+    assert second.json() == offset.json()
+    import csv
+    exported = client.get("/api/v1/exports/records.csv", params=params, headers=headers(tokens))
+    assert exported.status_code == 200
+    rows = list(csv.DictReader(io.StringIO(exported.text)))
+    assert [r["id"] for r in rows] == [r["id"] for r in all_rows]
+    assert sum(int(r["amount_minor"]) for r in rows) == 26
+    assert sum(r["reference"] == "'=SUM(1)" for r in rows) == 2
+    empty = client.get("/api/v1/exports/records.csv", params={**params, "source_id": str(ids["euro"])},
+                       headers=headers(tokens))
+    assert empty.status_code == 200 and len(empty.text.splitlines()) == 1
+
+
+def test_v010_parallel_same_file_creates_one_batch(setup):
+    ids, tokens = setup
+    payload = fixture_lines(*[(f"RACE-{i}", "2026-09-15", "1.23") for i in range(1200)])
+    from threading import Barrier
+    barrier = Barrier(2)
+    def send():
+        barrier.wait(timeout=10)
+        with TestClient(app) as worker_client:
+            return worker_client.post("/api/v1/imports/commit", headers=headers(tokens),
+                data={"source_id": str(ids["source"]), "profile_id": str(ids["profile"]),
+                      "period_id": str(ids["period"]), "kind": "external"},
+                files={"file": ("same.csv", payload.encode())})
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        requests = [pool.submit(send) for _ in range(2)]
+        replies = [r.result() for r in requests]
+    assert [r.status_code for r in replies] == [200, 200]
+    bodies = [r.json() for r in replies]
+    assert {r["duplicate"] for r in bodies} == {False, True}
+    assert len({r["id"] for r in bodies}) == 1
+    with SessionLocal() as db:
+        assert db.execute(select(func.count(Record.id), func.sum(Record.amount_minor)).where(
+            Record.source_id == ids["source"])).one() == (1200, 147600)
+    invalid = client.post("/api/v1/imports/commit", headers=headers(tokens),
+        data={"source_id": str(ids["source"]), "profile_id": str(ids["profile"]),
+              "period_id": str(ids["period"]), "kind": "external"},
+        files={"file": ("same.txt", payload.encode())})
+    assert invalid.status_code == 422
+
+
+def test_v010_streaming_parser_preserves_raw_rows_and_atomic_batch(setup):
+    ids, tokens = setup
+    content = 'reference,date,amount\r\n"two\nlines",2026-09-15,1.23\r\n'
+    r = import_rows(ids, tokens, "external", content)
+    assert r.status_code == 200, r.text
+    with SessionLocal() as db:
+        record = db.scalar(select(Record).where(Record.source_id == ids["source"]))
+        assert record.reference == "two\nlines" and record.row_number == 3
+        assert record.raw_text == '"two\nlines",2026-09-15,1.23\r\n'
+    bad = fixture_lines(*[(f"VALID-{i}", "2026-09-15", "0.01") for i in range(1500)],
+                        ("INVALID", "2026-09-15", "not-money"))
+    r = import_rows(ids, tokens, "external", bad)
+    assert r.status_code == 422 and r.headers["X-Rejection-ID"]
+    with SessionLocal() as db:
+        assert db.scalar(select(func.count(Record.id)).where(Record.source_id == ids["source"])) == 1

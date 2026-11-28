@@ -306,12 +306,70 @@ def _batch_insert(db, model, values, size=500):
         db.execute(insert(model), values[offset:offset + size])
 
 
-def _build_rule_indexes(rows, rules):
-    """Date or amount ordered candidate indexes, built once per source and side.
+class _CandidateBucket:
+    """Sorted bucket with lazy path compression of permanently forbidden rows.
 
-    Indexes are created only for the four lookup modes actually used by the
-    frozen rules. We keep compact SQL rows, not ORM Record objects or raw files.
+    The worker's forbidden set only grows during a reconciliation. Marking
+    consumed positions avoids repeatedly inspecting large equal-amount buckets.
     """
+    def __init__(self, rows, position, order):
+        self.items = sorted(rows, key=order)
+        self.positions = [position(row) for row in self.items]
+        self.skipped = {} if len(self.items) > 64 else None
+
+    def between(self, low, high, forbidden):
+        from bisect import bisect_left, bisect_right
+        index = bisect_left(self.positions, low)
+        end = bisect_right(self.positions, high)
+        while index < end:
+            if self.skipped is not None:
+                # Compress the chain to the next eligible position.
+                path = []
+                while index in self.skipped:
+                    path.append(index)
+                    index = self.skipped[index]
+                for old in path:
+                    self.skipped[old] = index
+                if index >= end:
+                    break
+            row = self.items[index]
+            if row.id in forbidden:
+                if self.skipped is not None:
+                    self.skipped[index] = index + 1
+            else:
+                yield row
+            index += 1
+
+
+def _amount_order(row):
+    return row.amount_minor, row.booked_date, row.id
+
+
+class _DateAmountBuckets:
+    """Restrict large tolerant searches by date *before* scanning amounts."""
+    def __init__(self, rows):
+        from collections import defaultdict
+        days = defaultdict(list)
+        for row in rows:
+            days[row.booked_date.toordinal()].append(row)
+        self.days = sorted(days)
+        self.buckets = {
+            day: _CandidateBucket(items, lambda r: r.amount_minor, _amount_order)
+            for day, items in days.items()
+        }
+
+    def candidates(self, day, window, amount, tolerance, forbidden):
+        from bisect import bisect_left, bisect_right
+        from heapq import merge
+        days = self.days[bisect_left(self.days, day - window):
+                         bisect_right(self.days, day + window)]
+        return merge(*(self.buckets[d].between(amount - tolerance, amount + tolerance,
+                                                forbidden) for d in days),
+                     key=_amount_order)
+
+
+def _build_rule_indexes(rows, rules):
+    """Index only used rule modes, preserving the original candidate order."""
     from collections import defaultdict
 
     modes = {(bool(rule["require_reference"]), rule["tolerance"] == 0)
@@ -332,18 +390,20 @@ def _build_rule_indexes(rows, rules):
         prepared = {}
         for key, items in buckets.items():
             if exact:
-                items.sort(key=lambda row: (row.booked_date, row.id))
-                prepared[key] = ([row.booked_date for row in items], items)
+                prepared[key] = _CandidateBucket(
+                    items, lambda r: r.booked_date.toordinal(),
+                    lambda r: (r.booked_date, r.id))
+            elif len(items) > 64:
+                prepared[key] = _DateAmountBuckets(items)
             else:
-                items.sort(key=lambda row: (row.amount_minor, row.booked_date, row.id))
-                prepared[key] = ([row.amount_minor for row in items], items)
+                prepared[key] = _CandidateBucket(items, lambda r: r.amount_minor, _amount_order)
         indexes[mode] = prepared
     return indexes
 
 
 def _rule_candidates(indexes, record, rule, forbidden, maximum=11):
     """Bounded 1:1 candidate search across exact/tolerant and ref/broad rules."""
-    from bisect import bisect_left, bisect_right
+    from itertools import islice
 
     if maximum < 1:
         return []
@@ -358,26 +418,16 @@ def _rule_candidates(indexes, record, rule, forbidden, maximum=11):
     group = indexes.get((ref_required, exact), {}).get(key)
     if not group:
         return []
-    positions, items = group
+    day, window = record.booked_date.toordinal(), rule["window"]
     if exact:
-        lo = bisect_left(
-            positions, record.booked_date - timedelta(days=rule["window"]))
-        hi = bisect_right(
-            positions, record.booked_date + timedelta(days=rule["window"]))
+        candidates = group.between(day - window, day + window, forbidden)
+    elif isinstance(group, _DateAmountBuckets):
+        candidates = group.candidates(day, window, record.amount_minor, tolerance, forbidden)
     else:
-        lo = bisect_left(positions, record.amount_minor - tolerance)
-        hi = bisect_right(positions, record.amount_minor + tolerance)
-    found = []
-    for index in range(lo, hi):
-        other = items[index]
-        if other.id in forbidden:
-            continue
-        if not exact and abs((other.booked_date - record.booked_date).days) > rule["window"]:
-            continue
-        found.append(other)
-        if len(found) >= maximum:
-            break
-    return found
+        candidates = (row for row in group.between(
+            record.amount_minor - tolerance, record.amount_minor + tolerance, forbidden)
+            if abs(row.booked_date.toordinal() - day) <= window)
+    return list(islice(candidates, maximum))
 
 
 def _reconcile_indexed_rules(db, period, source_id, rules, submitter_id,
@@ -405,7 +455,7 @@ def _reconcile_indexed_rules(db, period, source_id, rules, submitter_id,
     ).where(
         Record.period_id == period.id,
         Record.source_id == source_id,
-    ).order_by(Record.id)).all()
+    ).order_by(Record.id).execution_options(yield_per=5000))
     external, internal = [], []
     any_internal = set()
     for row in rows:
@@ -414,7 +464,7 @@ def _reconcile_indexed_rules(db, period, source_id, rules, submitter_id,
             any_internal.add((row.reference, row.account))
         elif row.kind == "external":
             external.append(row)
-    del rows
+    rows.close()
 
     internal_index = _build_rule_indexes(internal, rules)
     external_index = _build_rule_indexes(external, rules)

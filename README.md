@@ -2,7 +2,7 @@
 
 ReconcileX — backend для сверки банковских выписок, платёжных реестров и внутренних операций. Не проводит реальные платежи и не подключается к банкам. Техническая постановка: PV-FIN-03, редакция 1.0.
 
-**Текущий статус:** версия 0.9.0, Production Readiness, инженерный backend; полная промышленная приёмка ещё не завершена. Полный акт приёмки по ТЗ не подписан; непроверенные требования перечислены в docs/STATUS.md.
+**Текущий статус:** версия 0.10.0, Performance & Scalability, инженерный backend; полная промышленная приёмка ещё не завершена. Полный акт приёмки по ТЗ не подписан; непроверенные требования перечислены в docs/STATUS.md.
 
 ## Состав
 
@@ -74,7 +74,7 @@ Restore-check восстанавливает данные только во вр
 
 Опциональный TLS reverse proxy включается командой docker compose -f compose.yaml -f compose.tls.yaml up --build -d после установки валидных сертификатов в certs/ и TRUSTED_HOSTS в .env. Подробности — docs/SECURITY.md.
 
-Измерения производительности на синтетических массивах: python -m scripts.benchmark --external 80000 --internal 100000 --preview 20000 --trials 3 --output demo-output/performance.json. Сквозная нагрузочная приёмка автоматической сверки 180000 строк ещё не выполнена; см. docs/PERFORMANCE.md.
+Измерения производительности на синтетических массивах: python -m scripts.benchmark --external 80000 --internal 100000 --preview 20000 --trials 3 --output demo-output/performance.json. Полная синтетическая приёмка 180000 строк и набор шести форматов 150000 строк измерены в v0.10.0; см. [протокол](docs/PERFORMANCE.md#v0100--performance--scalability). Это не production SLA.
 
 Для production-развёртывания поддерживается отдельный профиль file-backed secrets. Создайте защищённые файлы для пароля PostgreSQL, JWT и S3 credentials, укажите их пути в DB_PASSWORD_FILE, JWT_SECRET_FILE, S3_ACCESS_KEY_FILE, S3_SECRET_KEY_FILE и запускайте docker compose -f compose.yaml -f compose.secrets.yaml up --build -d. Храните файлы в закрытом каталоге на хосте и предоставьте чтение только тем контейнерам, которым они необходимы. Подробности — docs/SECURITY.md и docs/OPERATIONS.md.
 
@@ -178,3 +178,14 @@ python -m scripts.e2e_benchmark --pairs 80000 --internal-extra 20000 --tolerance
 Это не означает подключение внешнего Vault/KMS или завершение production acceptance: физическое хранение файлов и их ротация остаются обязанностью администратора развёртывания. Issue #4 остаётся открытым до реальной TLS-приёмки, MFA/SSO по требованиям окружения и независимого security review.
 
 Обновление с v0.8.0: новые ревизии схемы не требуются; сохраните volumes и существующие пароли, проверьте резервную копию перед обновлением. Автоматическая проверка совместимости описана в [инструкции эксплуатации](docs/OPERATIONS.md#обновление-с-v080).
+
+
+## v0.10.0 — Performance & Scalability
+
+- Потоковый парсинг CSV, ограниченный preview, атомарный пакетный импорт, быстрые повторы, потоковый CSV export.
+- `GET /api/v1/records`: новый необязательный `cursor` из заголовка `X-Next-Cursor`, порядок `booked_date,id`; передавайте тот же source_id, period_id, kind. Не смешивайте cursor и ненулевой offset. Формат списка не изменился. Для стабильного обхода используйте неизменный/закрытый период.
+- Оптимизированы широкие tolerant-правила и повторное пропускание уже использованных кандидатов; добавлены PostgreSQL индексы.
+- Полный протокол: `python -m scripts.performance_acceptance --output demo-output/acceptance-v010.json` (только отдельная тестовая БД, после миграций и seed).
+- На измеренном стенде три E2E прогона 180000 записей прошли за 39,16–43,01 с с точными финансовыми суммами, 150000 строк шести форматов импортированы без дублей, p95 предпросмотра 20000 строк при раздельной проверке — 0,237 с. См. [протокол и ограничения](docs/PERFORMANCE.md#v0100--performance--scalability).
+
+Для обновления с v0.9.0 необходимо применить Alembic `0005_performance` после проверенного backup; см. [операции](docs/OPERATIONS.md#обновление-с-v090).

@@ -25,6 +25,8 @@ def fingerprint(engine, originals):
     tables = {}
     with engine.connect() as connection:
         for table in sorted(inspect(connection).get_table_names()):
+            if table == "alembic_version":
+                continue  # schema revision changes; application data must not
             name = connection.dialect.identifier_preparer.quote(table)
             rows = connection.execute(text(
                 f"SELECT to_jsonb(t)::text FROM {name} AS t ORDER BY to_jsonb(t)::text"
@@ -106,9 +108,13 @@ with SessionLocal.begin() as db:
 from sqlalchemy import text
 from app.api import app
 from app.db import engine
-assert app.version == "0.9.0"
+from pathlib import Path
+from alembic.config import Config
+from alembic.script import ScriptDirectory
+assert app.version == Path("VERSION").read_text().strip()
 with engine.connect() as connection:
     assert connection.execute(text("SELECT count(*) FROM records")).scalar_one() == 120
+    assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == ScriptDirectory.from_config(Config("alembic.ini")).get_current_head()
 """)
             assert fingerprint(engine, originals) == before, "Upgrade changed existing records or originals"
             print(json.dumps({"event": "upgrade_verified", "from": from_tag,
@@ -127,5 +133,5 @@ with engine.connect() as connection:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--from-tag", default="v0.8.0")
+    parser.add_argument("--from-tag", default="v0.9.0")
     verify(parser.parse_args().from_tag)
