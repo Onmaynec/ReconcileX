@@ -1,0 +1,13 @@
+.git
+.env
+.env.*
+secrets/
+.ci-secrets/
+certs/
+backups/
+demo-output/
+.venv/
+__pycache__/
+.pytest_cache/
+*.db
+*.sqlite3

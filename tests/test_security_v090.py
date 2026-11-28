@@ -5,10 +5,12 @@ from datetime import date
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import create_engine, select, text
 
 from app.api import app
-from app.db import SessionLocal
+from app.db import SessionLocal, engine
 from app.models import (
     AuditEvent, ImportBatch, ImportProfile, ImportRejection, MatchRule,
     Period, PeriodSnapshot, Record, ReconcileIssue, ReconcileJob,
@@ -24,13 +26,37 @@ READ_RAW = {"operator", "controller", "admin", "auditor"}
 
 
 @pytest.fixture
-def role_scope():
+def isolated_role_database():
+    # Use an isolated schema on the test PostgreSQL, including real migrations.
+    # Independent request/audit transactions must see the same committed fixtures.
+    schema = "rbac_" + uuid.uuid4().hex
+    with engine.begin() as connection:
+        connection.execute(text(f"CREATE SCHEMA {schema}"))
+    isolated = create_engine(engine.url, connect_args={"options": f"-csearch_path={schema}"})
+    previous = SessionLocal.kw["bind"]
+    try:
+        with isolated.connect() as connection:
+            config = Config("alembic.ini")
+            config.attributes["connection"] = connection
+            command.upgrade(config, "head")
+        SessionLocal.configure(bind=isolated)
+        yield
+    finally:
+        SessionLocal.configure(bind=previous)
+        isolated.dispose()
+        with engine.begin() as connection:
+            connection.execute(text(f"DROP SCHEMA {schema} CASCADE"))
+
+
+@pytest.fixture
+def role_scope(isolated_role_database):
     suffix = uuid.uuid4().hex[:10]
     raw_a = f"reference,date,amount\nA-{suffix},2091-01-10,10.00\n".encode()
     raw_b = f"reference,date,amount\nB-{suffix},2091-01-10,20.00\n".encode()
     with SessionLocal.begin() as db:
-        admin = db.scalar(select(User).where(User.username == "admin"))
-        assert admin is not None
+        admin = User(username=f"v090-admin-{suffix}", role="admin",
+                     password_hash=hash_password("v090-test-password-492801"))
+        db.add(admin)
         users = {
             role: User(
                 username=f"v090-{role}-{suffix}",
@@ -41,11 +67,12 @@ def role_scope():
         }
         source_a = Source(name=f"v090-A-{suffix}", account=f"ACC-A-{suffix}", currency="RUB")
         source_b = Source(name=f"v090-B-{suffix}", account=f"ACC-B-{suffix}", currency="RUB")
+        unrelated = Source(name=f"v090-unrelated-{suffix}", account=f"ACC-C-{suffix}", currency="RUB")
         period = Period(name=f"v090-closed-{suffix}", start_date=date(2091, 1, 1),
                         end_date=date(2091, 1, 31), status="closed")
         open_period = Period(name=f"v090-open-{suffix}", start_date=date(2092, 1, 1),
                              end_date=date(2092, 1, 31))
-        db.add_all([*users.values(), source_a, source_b, period, open_period])
+        db.add_all([*users.values(), source_a, source_b, unrelated, period, open_period])
         db.flush()
         for account in users.values():
             db.add(SourceGrant(user_id=account.id, source_id=source_a.id))
@@ -150,7 +177,7 @@ def role_scope():
             "users": {role: account.id for role, account in users.items()},
             "tokens": {"admin": token_for(admin), **{
                 role: token_for(account) for role, account in users.items()}},
-            "source_a": source_a.id, "source_b": source_b.id,
+            "source_a": source_a.id, "source_b": source_b.id, "unrelated": unrelated.id,
             "period": period.id, "open_period": open_period.id,
             "profile": profile.id, "rule": rule.id, "batch_a": batch_a.id,
             "batch_b": batch_b.id, "record_a": record_a.id, "issue": issue.id,
@@ -172,7 +199,7 @@ def test_read_routes_enforce_role_matrix_and_source_grants(role_scope):
         assert sources.status_code == 200
         visible = {item["id"] for item in sources.json()}
         expected = {str(scope["source_a"]), str(scope["source_b"])} if role == "admin" else {str(scope["source_a"])}
-        assert visible == expected
+        assert visible == (expected | {str(scope["unrelated"])} if role == "admin" else expected)
 
         report = client.get(f"/api/v1/reports/period/{scope['period']}",
                             headers=auth(scope, role))

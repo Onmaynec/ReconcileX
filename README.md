@@ -76,7 +76,7 @@ Restore-check восстанавливает данные только во вр
 
 Измерения производительности на синтетических массивах: python -m scripts.benchmark --external 80000 --internal 100000 --preview 20000 --trials 3 --output demo-output/performance.json. Сквозная нагрузочная приёмка автоматической сверки 180000 строк ещё не выполнена; см. docs/PERFORMANCE.md.
 
-Для production-развёртывания поддерживается отдельный профиль file-backed secrets. Создайте защищённые файлы для пароля PostgreSQL, JWT и S3 credentials, укажите их пути в DB_PASSWORD_FILE, JWT_SECRET_FILE, S3_ACCESS_KEY_FILE, S3_SECRET_KEY_FILE и запускайте docker compose -f compose.yaml -f compose.secrets.yaml up --build -d. Сами файлы должны храниться с ограниченными правами на хосте. Подробности — docs/SECURITY.md и docs/OPERATIONS.md.
+Для production-развёртывания поддерживается отдельный профиль file-backed secrets. Создайте защищённые файлы для пароля PostgreSQL, JWT и S3 credentials, укажите их пути в DB_PASSWORD_FILE, JWT_SECRET_FILE, S3_ACCESS_KEY_FILE, S3_SECRET_KEY_FILE и запускайте docker compose -f compose.yaml -f compose.secrets.yaml up --build -d. Храните файлы в закрытом каталоге на хосте и предоставьте чтение только тем контейнерам, которым они необходимы. Подробности — docs/SECURITY.md и docs/OPERATIONS.md.
 
 История изменений — CHANGELOG.md; точный статус требований — docs/STATUS.md.
 
@@ -176,3 +176,5 @@ python -m scripts.e2e_benchmark --pairs 80000 --internal-extra 20000 --tolerance
 - CI проверяет Compose secret profiles и поднимает полный стек с файловыми секретами, включая backup/restore-check и TLS proxy smoke.
 
 Это не означает подключение внешнего Vault/KMS или завершение production acceptance: физическое хранение файлов и их ротация остаются обязанностью администратора развёртывания. Issue #4 остаётся открытым до реальной TLS-приёмки, MFA/SSO по требованиям окружения и независимого security review.
+
+Обновление с v0.8.0: новые ревизии схемы не требуются; сохраните volumes и существующие пароли, проверьте резервную копию перед обновлением. Автоматическая проверка совместимости описана в [инструкции эксплуатации](docs/OPERATIONS.md#обновление-с-v080).

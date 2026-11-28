@@ -3,7 +3,7 @@ import pytest
 from reconcilex_config import secret_value
 from app.db import resolve_database_url
 from app import storage
-from ops import offsite
+from ops import backup, offsite
 from ops.init_storage import ensure_bucket
 from botocore.exceptions import ClientError
 
@@ -127,3 +127,53 @@ def test_storage_bucket_initializer_is_idempotent():
     missing = MissingBucket()
     assert ensure_bucket(missing, "reconcilex") is True
     assert missing.created == 1
+
+
+@pytest.mark.parametrize("payload", [b"", b"\r\n", b"  ", b"secret\x00"])
+def test_explicit_invalid_secret_never_falls_back_to_default(tmp_path, payload):
+    path = tmp_path / "private"
+    path.write_bytes(payload)
+    with pytest.raises(RuntimeError) as exc:
+        secret_value("JWT_SECRET", default="fallback", environ={"JWT_SECRET_FILE": str(path)})
+    assert str(path) not in str(exc.value)
+
+
+def test_explicit_postgres_configuration_never_falls_back_to_sqlite():
+    with pytest.raises(RuntimeError, match="DB_PASSWORD"):
+        resolve_database_url({"DB_HOST": "postgres"})
+
+
+def test_backup_subprocess_uses_file_password_without_conflicting_environment(tmp_path, monkeypatch):
+    path = tmp_path / "db-password"
+    path.write_text("p@ss:/%word", encoding="utf-8")
+    monkeypatch.setenv("DB_PASSWORD_FILE", str(path))
+    monkeypatch.delenv("DB_PASSWORD", raising=False)
+    monkeypatch.delenv("PGPASSWORD", raising=False)
+    captured = {}
+    from types import SimpleNamespace
+    def fake_run(args, **kwargs):
+        captured.update(kwargs["env"])
+        return SimpleNamespace(returncode=0, stdout="ok")
+    monkeypatch.setattr(backup.subprocess, "run", fake_run)
+    assert backup.run(["psql"]) == "ok"
+    assert captured["PGPASSWORD"] == "p@ss:/%word"
+    monkeypatch.setenv("PGPASSWORD", "incorrect")
+    with pytest.raises(RuntimeError, match="conflicts"):
+        backup.run(["psql"])
+
+
+def test_jwt_signing_and_validation_use_the_same_file_key(tmp_path, monkeypatch):
+    import jwt
+    from types import SimpleNamespace
+    from uuid import uuid4
+    from app.security import jwt_secret, token_for
+    path = tmp_path / "jwt-key"
+    path.write_text("q" * 36, encoding="utf-8")
+    monkeypatch.delenv("JWT_SECRET", raising=False)
+    monkeypatch.setenv("JWT_SECRET_FILE", str(path))
+    user = SimpleNamespace(id=uuid4(), token_epoch=2)
+    claims = jwt.decode(token_for(user), jwt_secret(), algorithms=["HS256"])
+    assert claims["sub"] == str(user.id) and claims["ver"] == 2
+    path.write_text("short", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="at least 32"):
+        jwt_secret()

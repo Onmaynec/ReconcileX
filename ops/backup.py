@@ -40,10 +40,11 @@ def utcnow():
 def run(args, database=None):
     env = dict(os.environ)
     env["PGCONNECT_TIMEOUT"] = "15"
-    if not env.get("PGPASSWORD"):
-        password = secret_value("DB_PASSWORD")
-        if password:
-            env["PGPASSWORD"] = password
+    password = secret_value("DB_PASSWORD")
+    if password:
+        if env.get("PGPASSWORD") and env["PGPASSWORD"] != password:
+            raise RuntimeError("PGPASSWORD conflicts with configured DB_PASSWORD")
+        env["PGPASSWORD"] = password
     if database:
         env["PGDATABASE"] = database
     process = subprocess.run(args, env=env, capture_output=True, text=True,

@@ -28,10 +28,15 @@ def verify_password(value, hashed):
         return False
 
 
-def token_for(user):
-    secret = secret_value("JWT_SECRET")
+def jwt_secret():
+    secret = secret_value("JWT_SECRET", required=True)
     if not secret or len(secret) < 32:
         raise RuntimeError("JWT_SECRET must be set and contain at least 32 characters")
+    return secret
+
+
+def token_for(user):
+    secret = jwt_secret()
     payload = {
         "sub": str(user.id), "ver": int(user.token_epoch or 0),
         "iat": datetime.now(timezone.utc),
@@ -87,7 +92,7 @@ def current_user(
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise HTTPException(401, "Authentication required")
     try:
-        payload = jwt.decode(credentials.credentials, secret_value("JWT_SECRET", required=True), algorithms=["HS256"])
+        payload = jwt.decode(credentials.credentials, jwt_secret(), algorithms=["HS256"])
         from uuid import UUID
         user = db.get(User, UUID(payload["sub"]))
     except (jwt.PyJWTError, KeyError, ValueError, TypeError):

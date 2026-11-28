@@ -17,6 +17,8 @@ def resolve_database_url(environ=None):
             port=int(env.get("DB_PORT", "5432")),
             database=env.get("DB_NAME", "reconcilex"),
         ).render_as_string(hide_password=False)
+    if env.get("DB_HOST"):
+        raise RuntimeError("DB_PASSWORD or DB_PASSWORD_FILE must be configured for PostgreSQL")
     return "sqlite+pysqlite:///./reconcilex.db"
 
 DATABASE_URL = resolve_database_url()

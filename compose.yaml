@@ -3,8 +3,8 @@ x-storage-env: &storage_env
   S3_BUCKET: reconcilex
   S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
   S3_SECRET_KEY: ${S3_SECRET_KEY:-}
-  S3_ACCESS_KEY_FILE: ${S3_ACCESS_KEY_FILE:-}
-  S3_SECRET_KEY_FILE: ${S3_SECRET_KEY_FILE:-}
+  S3_ACCESS_KEY_FILE: ""
+  S3_SECRET_KEY_FILE: ""
 services:
   postgres:
     image: postgres:16-alpine
@@ -12,7 +12,7 @@ services:
       POSTGRES_DB: reconcilex
       POSTGRES_USER: reconcilex
       POSTGRES_PASSWORD: ${DB_PASSWORD:-}
-      POSTGRES_PASSWORD_FILE: ${POSTGRES_PASSWORD_FILE:-}
+      POSTGRES_PASSWORD_FILE: ""
     volumes: [postgres_data:/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U reconcilex -d reconcilex"]
@@ -46,7 +46,7 @@ services:
     build: .
     command: ["alembic", "upgrade", "head"]
     environment: &app_env
-      DATABASE_URL: ${DATABASE_URL:-}
+      DATABASE_URL: ""
       DB_HOST: postgres
       DB_PORT: 5432
       DB_NAME: reconcilex
@@ -93,11 +93,12 @@ services:
     healthcheck:
       test: ["CMD", "python3", "/opt/reconcilex/backup.py", "status", "--max-age-hours", "36"]
       start_period: 10m
+      start_interval: 5s
       interval: 1h
       timeout: 30s
       retries: 3
     depends_on:
-      postgres: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
       init-storage: {condition: service_completed_successfully}
     restart: unless-stopped
     networks: [backend]
