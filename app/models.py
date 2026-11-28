@@ -114,6 +114,8 @@ class Record(Base):
     __table_args__ = (
         UniqueConstraint("source_id", "kind", "natural_key", name="uq_natural_record"),
         Index("ix_record_lookup", "period_id", "kind", "account", "currency", "reference", "amount_minor"),
+        Index("ix_records_scope_date_id", "source_id", "period_id", "booked_date", "id"),
+        Index("ix_records_scope_kind_date_id", "source_id", "period_id", "kind", "booked_date", "id"),
     )
 
 
@@ -156,7 +158,10 @@ class MatchGroup(Base):
     approved_at = Column(DateTime(timezone=True), nullable=True)
     version = Column(Integer, nullable=False, default=1)
     members = relationship("MatchMember", cascade="all, delete-orphan")
-    __table_args__ = (UniqueConstraint("period_id", "request_key", name="uq_match_request"),)
+    __table_args__ = (
+        UniqueConstraint("period_id", "request_key", name="uq_match_request"),
+        Index("ix_match_scope_state", "period_id", "source_id", "state"),
+    )
 
 
 class MatchMember(Base):
@@ -184,7 +189,10 @@ class ReconcileIssue(Base):
     candidates = Column(JSON, nullable=False, default=list)
     state = Column(String(12), nullable=False, default="open")
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
-    __table_args__ = (UniqueConstraint("period_id", "record_id", "issue_type", name="uq_issue_record_type"),)
+    __table_args__ = (
+        UniqueConstraint("period_id", "record_id", "issue_type", name="uq_issue_record_type"),
+        Index("ix_issue_scope_state_record", "period_id", "source_id", "state", "record_id"),
+    )
 
 
 class ReconcileJob(Base):

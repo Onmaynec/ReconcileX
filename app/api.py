@@ -1,5 +1,9 @@
 """Versioned HTTP API. All financial state changes execute in database transactions."""
 import csv
+import base64
+import binascii
+import json
+import tempfile
 import hashlib
 import io
 from contextlib import contextmanager
@@ -22,7 +26,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel, Field, field_validator
 from openpyxl.utils.exceptions import InvalidFileException
-from sqlalchemy import func, select, text
+from sqlalchemy import func, insert, select, text, tuple_
 from sqlalchemy.exc import IntegrityError
 
 from app.db import SessionLocal, get_db
@@ -556,17 +560,17 @@ def list_rules(source_id: UUID, user=Depends(current_user), db=Depends(get_db)):
         MatchRule.source_id == source_id).order_by(MatchRule.rule_key, MatchRule.version))]
 
 
-async def read_file(file):
-    data = await file.read(MAX_BYTES + 1)
+def read_file(file):
+    data = file.file.read(MAX_BYTES + 1)
     if not data or len(data) > MAX_BYTES:
         raise HTTPException(413, "File exceeds 20 MiB or is empty")
     return data
 
 
-def inspect_or_error(data, filename, profile, source, kind, period):
+def inspect_or_error(data, filename, profile, source, kind, period, **options):
     try:
         return inspect_file(data, filename, profile, source, kind,
-                            period.start_date, period.end_date)
+                            period.start_date, period.end_date, **options)
     except (ValueError, UnicodeError, csv.Error, OSError, KeyError,
             zipfile.BadZipFile, InvalidFileException, ParseError) as exc:
         raise HTTPException(422, f"Invalid input file: {exc}")
@@ -611,7 +615,7 @@ def retain_rejected_import(db, source_id, period_id, profile_id, user, data, res
 
 
 @app.post("/api/v1/imports/preview")
-async def import_preview(
+def import_preview(
     source_id: UUID = Form(...), profile_id: UUID = Form(...),
     period_id: UUID = Form(...), kind: Literal["external", "internal"] = Form(...),
     file: UploadFile = File(...),
@@ -624,8 +628,8 @@ async def import_preview(
         raise HTTPException(404, "Period not found")
     if period.status != "open":
         raise HTTPException(409, "Cannot import into closed period")
-    data = await read_file(file)
-    result = inspect_or_error(data, file.filename or "", profile, source, kind, period)
+    data = read_file(file)
+    result = inspect_or_error(data, file.filename or "", profile, source, kind, period, record_limit=10)
     return {
         "sha256": result["sha256"], "valid_rows": result["valid_rows"],
         "total_minor": result["total_minor"], "errors": result["errors"],
@@ -635,7 +639,7 @@ async def import_preview(
 
 
 @app.post("/api/v1/imports/commit")
-async def import_commit(
+def import_commit(
     source_id: UUID = Form(...), profile_id: UUID = Form(...),
     period_id: UUID = Form(...), kind: Literal["external", "internal"] = Form(...),
     file: UploadFile = File(...), user=Depends(current_user), db=Depends(get_db),
@@ -645,70 +649,95 @@ async def import_commit(
     period = db.get(Period, period_id)
     if not period:
         raise HTTPException(404, "Period not found")
-    data = await read_file(file)
-    result = inspect_or_error(data, file.filename or "", profile, source, kind, period)
-    if result["errors"]:
-        with transaction(db):
-            locked_period(db, period_id)
-            rejected = retain_rejected_import(
-                db, source_id, period_id, profile_id, user, data, result,
-                result["errors"])
-            return JSONResponse(status_code=422, content=error_body(
-                422, "Atomic import rejected: invalid rows", result["errors"]),
-                headers={"X-Rejection-ID": str(rejected.id)})
-    with transaction(db):
-        previous = db.scalar(select(ImportBatch).where(
-            ImportBatch.source_id == source_id, ImportBatch.file_sha256 == result["sha256"]))
-        if previous:
-            if previous.kind != kind or previous.period_id != period_id:
-                raise HTTPException(409, "Identical file was imported with a different kind or period")
-            return {"id": str(previous.id), "duplicate": True,
-                    "row_count": previous.row_count, "total_minor": previous.total_minor}
-        locked_period(db, period_id)
-        keys = [r["natural_key"] for r in result["records"]]
-        for offset in range(0, len(keys), 500):
-            existing = db.scalar(select(Record).where(
-                Record.source_id == source_id, Record.kind == kind,
-                Record.natural_key.in_(keys[offset:offset + 500])).limit(1))
-            if existing:
-                conflict = next(row for row in result["records"]
-                                if row["natural_key"] == existing.natural_key)
-                error = {
-                    "line": conflict["row_number"], "type": "duplicate",
-                    "record_id": str(existing.id),
-                    "message": "Natural-key duplicate from an earlier import",
-                }
+    data = read_file(file)
+    file_sha = hashlib.sha256(data).hexdigest()
+
+    def previous_batch():
+        return db.scalar(select(ImportBatch).where(
+            ImportBatch.source_id == source_id, ImportBatch.file_sha256 == file_sha))
+
+    def duplicate_result(previous):
+        if previous.kind != kind or previous.period_id != period_id:
+            raise HTTPException(409, "Identical file was imported with a different kind or period")
+        return {"id": str(previous.id), "duplicate": True,
+                "row_count": previous.row_count, "total_minor": previous.total_minor}
+
+    previous = previous_batch()
+    # Reuse only an identical, previously validated immutable profile.
+    if (previous is not None and previous.profile_id == profile_id
+            and Path(file.filename or "").suffix.lower() == Path(previous.filename).suffix.lower()):
+        return duplicate_result(previous)
+
+    with tempfile.SpooledTemporaryFile(max_size=1024 * 1024, mode="w+t",
+                                       encoding="utf-8", newline="\n") as spool:
+        def stage(row):
+            spool.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
+
+        result = inspect_or_error(data, file.filename or "", profile, source, kind, period,
+                                  record_limit=0, row_sink=stage, include_keys=True)
+        if result["errors"]:
+            with transaction(db):
+                locked_period(db, period_id)
                 rejected = retain_rejected_import(
-                    db, source_id, period_id, profile_id, user, data, result, [error])
-                return JSONResponse(status_code=409, content=error_body(
-                    409, "Natural-key duplicate; no financial rows imported", [error]),
+                    db, source_id, period_id, profile_id, user, data, result, result["errors"])
+                return JSONResponse(status_code=422, content=error_body(
+                    422, "Atomic import rejected: invalid rows", result["errors"]),
                     headers={"X-Rejection-ID": str(rejected.id)})
-        object_key = f"originals/{source_id}/{result['sha256']}"
-        put_original(object_key, data)  # failure aborts before any financial DB write
-        batch = ImportBatch(
-            source_id=source_id, profile_id=profile_id, period_id=period_id,
-            file_sha256=result["sha256"], object_key=object_key,
-            filename=result["filename"], kind=kind, row_count=len(keys),
-            total_minor=result["total_minor"], created_by=user.id)
-        db.add(batch)
-        db.flush()
-        for row in result["records"]:
-            db.add(Record(
-                source_id=source_id, period_id=period_id, batch_id=batch.id,
-                kind=kind, natural_key=row["natural_key"],
-                reference=row["reference"], account=row["account"],
-                currency=row["currency"], amount_minor=row["amount_minor"],
-                booked_date=row["booked_date"], counterparty=row["counterparty"],
-                row_number=row["row_number"], raw_text=row["raw_text"],
-                normalized=row["normalized"],
-            ))
-        db.flush()
-        audit(db, user, "import.committed", "ImportBatch", batch.id, {
-            "sha256": batch.file_sha256, "rows": batch.row_count,
-            "total_minor": batch.total_minor, "kind": kind,
-        }, source_id)
-        return {"id": str(batch.id), "duplicate": False,
-                "row_count": batch.row_count, "total_minor": batch.total_minor}
+
+        with transaction(db):
+            previous = previous_batch()
+            if previous is not None:
+                return duplicate_result(previous)
+            locked_period(db, period_id)
+            # The first lookup can race while parsing; check again under the period lock.
+            previous = previous_batch()
+            if previous is not None:
+                return duplicate_result(previous)
+            key_lines = result.pop("keys")
+            keys = list(key_lines)
+            for offset in range(0, len(keys), 5000):
+                existing = db.execute(select(Record.id, Record.natural_key).where(
+                    Record.source_id == source_id, Record.kind == kind,
+                    Record.natural_key.in_(keys[offset:offset + 5000])).limit(1)).first()
+                if existing:
+                    error = {
+                        "line": key_lines[existing.natural_key], "type": "duplicate",
+                        "record_id": str(existing.id),
+                        "message": "Natural-key duplicate from an earlier import",
+                    }
+                    rejected = retain_rejected_import(
+                        db, source_id, period_id, profile_id, user, data, result, [error])
+                    return JSONResponse(status_code=409, content=error_body(
+                        409, "Natural-key duplicate; no financial rows imported", [error]),
+                        headers={"X-Rejection-ID": str(rejected.id)})
+            del keys, key_lines
+            object_key = f"originals/{source_id}/{file_sha}"
+            put_original(object_key, data)
+            batch = ImportBatch(
+                source_id=source_id, profile_id=profile_id, period_id=period_id,
+                file_sha256=file_sha, object_key=object_key,
+                filename=result["filename"], kind=kind, row_count=result["valid_rows"],
+                total_minor=result["total_minor"], created_by=user.id)
+            db.add(batch)
+            db.flush()
+            spool.seek(0)
+            chunk = []
+            for line in spool:
+                row = json.loads(line)
+                row["booked_date"] = date.fromisoformat(row["booked_date"])
+                row.update(source_id=source_id, period_id=period_id, batch_id=batch.id, kind=kind)
+                chunk.append(row)
+                if len(chunk) == 1000:
+                    db.execute(insert(Record), chunk)
+                    chunk.clear()
+            if chunk:
+                db.execute(insert(Record), chunk)
+            audit(db, user, "import.committed", "ImportBatch", batch.id, {
+                "sha256": batch.file_sha256, "rows": batch.row_count,
+                "total_minor": batch.total_minor, "kind": kind,
+            }, source_id)
+            return {"id": str(batch.id), "duplicate": False,
+                    "row_count": batch.row_count, "total_minor": batch.total_minor}
 
 
 @app.get("/api/v1/imports/{batch_id}/file")
@@ -737,21 +766,48 @@ def download_original(batch_id: UUID, user=Depends(current_user), db=Depends(get
                              "Cache-Control": "no-store"})
 
 
+def encode_record_cursor(row, scope):
+    data = json.dumps([*scope, row.booked_date.isoformat(), str(row.id)], separators=(",", ":"))
+    return base64.urlsafe_b64encode(data.encode()).decode().rstrip("=")
+
+
+def decode_record_cursor(cursor, scope):
+    try:
+        if not 1 <= len(cursor) <= 512:
+            raise ValueError
+        data = json.loads(base64.b64decode(cursor + "=" * (-len(cursor) % 4),
+                                          altchars=b"-_", validate=True))
+        if not isinstance(data, list) or len(data) != 5 or data[:3] != scope:
+            raise ValueError
+        return date.fromisoformat(data[3]), UUID(data[4])
+    except (ValueError, TypeError, AttributeError, binascii.Error):
+        raise HTTPException(400, "Invalid record cursor") from None
+
+
 @app.get("/api/v1/records")
 def list_records(
-    source_id: UUID, period_id: UUID, kind: Literal["external", "internal"] | None = None,
-    limit: int = 50, offset: int = 0,
+    source_id: UUID, period_id: UUID, response: Response,
+    kind: Literal["external", "internal"] | None = None,
+    limit: int = 50, offset: int = 0, cursor: str | None = None,
     user=Depends(current_user), db=Depends(get_db),
 ):
     require_role(user, "operator", "controller", "auditor")
     ensure_source(db, user, source_id)
-    if limit < 1 or limit > 200 or offset < 0:
+    if limit < 1 or limit > 200 or offset < 0 or (cursor is not None and offset):
         raise HTTPException(400, "Invalid pagination")
+    scope = [str(source_id), str(period_id), kind]
     stmt = select(Record).where(Record.source_id == source_id, Record.period_id == period_id)
     if kind:
         stmt = stmt.where(Record.kind == kind)
-    return [record_info(r) for r in db.scalars(
-        stmt.order_by(Record.booked_date, Record.id).limit(limit).offset(offset))]
+    if cursor is not None:
+        after_date, after_id = decode_record_cursor(cursor, scope)
+        stmt = stmt.where(tuple_(Record.booked_date, Record.id) > tuple_(after_date, after_id))
+    else:
+        stmt = stmt.offset(offset)
+    rows = db.scalars(stmt.order_by(Record.booked_date, Record.id).limit(limit + 1)).all()
+    if len(rows) > limit:
+        response.headers["X-Next-Cursor"] = encode_record_cursor(rows[limit - 1], scope)
+    return [record_info(r) for r in rows[:limit]]
 
 
 @app.post("/api/v1/reconciliation/run", status_code=202)
@@ -956,17 +1012,34 @@ def export_records(
 ):
     require_role(user, "operator", "controller", "auditor")
     ensure_source(db, user, source_id)
-    records = db.scalars(select(Record).where(
+    stmt = select(Record.id, Record.kind, Record.reference, Record.booked_date,
+                  Record.account, Record.currency, Record.amount_minor).where(
         Record.source_id == source_id, Record.period_id == period_id
-    ).order_by(Record.booked_date, Record.id)).all()
-    stream = io.StringIO()
-    writer = csv.writer(stream)
-    writer.writerow(["id", "kind", "reference", "date", "account", "currency", "amount_minor"])
-    for r in records:
-        writer.writerow([str(r.id), r.kind, safe_csv_cell(r.reference), r.booked_date.isoformat(),
-                         safe_csv_cell(r.account), r.currency, r.amount_minor])
-    return Response(stream.getvalue(), media_type="text/csv; charset=utf-8",
-                    headers={"Content-Disposition": "attachment; filename=records.csv"})
+    ).order_by(Record.booked_date, Record.id).execution_options(yield_per=1000)
+
+    def csv_chunks():
+        # Streaming runs after the request's dependency session is released.
+        with SessionLocal() as export_db:
+            result = export_db.execute(stmt)
+            try:
+                stream = io.StringIO(newline="")
+                writer = csv.writer(stream)
+                writer.writerow(["id", "kind", "reference", "date", "account", "currency", "amount_minor"])
+                for partition in result.partitions(1000):
+                    for r in partition:
+                        writer.writerow([str(r.id), r.kind, safe_csv_cell(r.reference),
+                                         r.booked_date.isoformat(), safe_csv_cell(r.account),
+                                         r.currency, r.amount_minor])
+                    yield stream.getvalue()
+                    stream.seek(0)
+                    stream.truncate()
+                if stream.tell():
+                    yield stream.getvalue()
+            finally:
+                result.close()
+
+    return StreamingResponse(csv_chunks(), media_type="text/csv; charset=utf-8",
+                             headers={"Content-Disposition": "attachment; filename=records.csv"})
 
 
 @app.get("/api/v1/audit")

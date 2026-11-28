@@ -2,6 +2,10 @@ name: Full Reconciliation Benchmark
 on:
   workflow_dispatch:
     inputs:
+      full_acceptance:
+        description: Run the complete v0.10 protocol (180k E2E × runs, 150k six formats, HTTP preview)
+        type: boolean
+        default: false
       pairs:
         description: Number of matched 1:1 transaction pairs
         required: true
@@ -21,7 +25,7 @@ on:
         description: Independent full runs for percentile estimates
         required: true
         type: number
-        default: 1
+        default: 3
       tolerance_minor:
         description: Allowed difference in integer minor units for one reference-aware rule
         required: true
@@ -73,6 +77,7 @@ jobs:
       - run: alembic upgrade head
       - run: python -m app.seed
       - name: Reconcile exact 1:1 pairs from synthetic HTTP imports
+        if: ${{ !inputs.full_acceptance }}
         env:
           PAIRS: ${{ inputs.pairs }}
           EXTRA_INTERNAL: ${{ inputs.internal_extra }}
@@ -91,6 +96,11 @@ jobs:
             --drift-minor "$DRIFT_MINOR" \
             --rules-mode "$RULES_MODE" \
             --output /tmp/reconcilex-full-e2e.json
+      - name: Full v0.10 acceptance
+        if: ${{ inputs.full_acceptance }}
+        env:
+          RUNS: ${{ inputs.runs }}
+        run: python -m scripts.performance_acceptance --pairs 80000 --internal-extra 20000 --rows 150000 --preview-rows 20000 --runs "$RUNS" --output /tmp/reconcilex-full-e2e.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -4,6 +4,9 @@ Only synthetic records. Refuses to write into a non-test database unless
 ALLOW_BENCHMARK_WRITES=1 is explicitly set.
 """
 import argparse
+import csv
+import io
+import resource
 import hashlib
 import json
 import os
@@ -13,7 +16,7 @@ import uuid
 from datetime import date
 
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from app.api import app
 from app.db import SessionLocal
@@ -57,7 +60,7 @@ def checked(response, status):
 
 def run_benchmark(pairs=80000, internal_extra=20000, external_extra=0,
                   repeat_import=True, tolerance_minor=0, drift_minor=0,
-                  rules_mode="single"):
+                  rules_mode="single", exercise_reads=False):
     db_url = os.environ.get("DATABASE_URL", "")
     if not db_url:
         raise RuntimeError("DATABASE_URL is required")
@@ -75,6 +78,7 @@ def run_benchmark(pairs=80000, internal_extra=20000, external_extra=0,
     suffix = uuid.uuid4().hex[:12]
     timeline = {}
     start = time.perf_counter()
+    usage_start = resource.getrusage(resource.RUSAGE_SELF)
     with SessionLocal.begin() as db:
         operator = db.scalar(select(User).where(User.username == "operator"))
         controller = db.scalar(select(User).where(User.username == "controller"))
@@ -244,6 +248,63 @@ def run_benchmark(pairs=80000, internal_extra=20000, external_extra=0,
         "row_counts": {kind: count for kind, count, _ in records},
     }
 
+    if exercise_reads:
+        params = {"source_id": str(source_id), "period_id": str(period_id)}
+        headers = {"Authorization": "Bearer " + operator_token}
+        t0 = time.perf_counter()
+        response = client.get("/api/v1/exports/records.csv", params=params, headers=headers)
+        if response.status_code != 200:
+            raise RuntimeError("CSV export failed")
+        counts, totals = {}, {}
+        for row in csv.DictReader(io.StringIO(response.text)):
+            kind = row["kind"]
+            counts[kind] = counts.get(kind, 0) + 1
+            totals[kind] = totals.get(kind, 0) + int(row["amount_minor"])
+        if counts != expected or totals != expected_minor:
+            raise RuntimeError("CSV export count or money differs")
+        timeline["export_ms"] = round((time.perf_counter() - t0) * 1000, 3)
+        timeline["export_bytes"] = len(response.content)
+        del response
+        t0 = time.perf_counter()
+        first = client.get("/api/v1/records", params={**params, "limit": 200}, headers=headers)
+        page = checked(first, 200)
+        if "X-Next-Cursor" in first.headers:
+            second = checked(client.get("/api/v1/records", params={
+                **params, "limit": 200, "cursor": first.headers["X-Next-Cursor"],
+            }, headers=headers), 200)
+            offset = checked(client.get("/api/v1/records", params={
+                **params, "limit": 200, "offset": 200,
+            }, headers=headers), 200)
+            if second != offset or {r["id"] for r in page} & {r["id"] for r in second}:
+                raise RuntimeError("Cursor result differs from offset or repeats rows")
+        timeline["pagination_ms"] = round((time.perf_counter() - t0) * 1000, 3)
+        with SessionLocal() as db:
+            db.execute(text("ANALYZE records"))
+            middle = db.execute(text("""
+                SELECT booked_date, id FROM records
+                WHERE source_id=:source_id AND period_id=:period_id
+                ORDER BY booked_date, id OFFSET :offset LIMIT 1
+            """), {"source_id": source_id, "period_id": period_id,
+                    "offset": (pairs * 2 + internal_extra + external_extra) // 2}).one()
+            plan_params = {"source_id": source_id, "period_id": period_id,
+                           "after_date": middle.booked_date, "after_id": middle.id}
+            plans = {}
+            for name, sql in {
+                "keyset": """SELECT id, booked_date FROM records
+                    WHERE source_id=:source_id AND period_id=:period_id
+                      AND (booked_date,id) > (:after_date,:after_id)
+                    ORDER BY booked_date,id LIMIT 200""",
+                "kind_keyset": """SELECT id, booked_date FROM records
+                    WHERE source_id=:source_id AND period_id=:period_id
+                      AND kind='internal' AND (booked_date,id) > (:after_date,:after_id)
+                    ORDER BY booked_date,id LIMIT 200""",
+            }.items():
+                plans[name] = db.execute(text("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql),
+                                         plan_params).scalar_one()[0]
+            timeline["query_plans"] = plans
+            timeline["database_bytes"] = db.execute(text("SELECT pg_database_size(current_database())")).scalar_one()
+            timeline["postgres_version"] = db.execute(text("SHOW server_version")).scalar_one()
+
     t0 = time.perf_counter()
     closing = checked(
         client.post(f"/api/v1/periods/{period_id}/close",
@@ -257,6 +318,12 @@ def run_benchmark(pairs=80000, internal_extra=20000, external_extra=0,
             raise RuntimeError("Period was not closed with checksum")
         timeline["snapshot_sha256"] = persisted.snapshot_sha256
     timeline["wall_ms"] = round((time.perf_counter() - start) * 1000, 3)
+    usage_end = resource.getrusage(resource.RUSAGE_SELF)
+    timeline["process_cpu_s"] = round(usage_end.ru_utime + usage_end.ru_stime -
+                                     usage_start.ru_utime - usage_start.ru_stime, 3)
+    timeline["process_block_io"] = {"input_blocks": usage_end.ru_inblock - usage_start.ru_inblock,
+                                    "output_blocks": usage_end.ru_oublock - usage_start.ru_oublock}
+    client.close()
     return {
         "scenario": "PV-FIN-03-e2e", "synthetic": True,
         "run_id": suffix, "host": host_details(),

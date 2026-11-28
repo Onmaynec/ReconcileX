@@ -17,18 +17,27 @@ def digest(data):
 
 
 def _rows_csv(data, profile):
-    text = data.decode(profile.encoding, errors="strict")
-    stream = io.StringIO(text, newline="")
-    reader = csv.DictReader(stream, delimiter=profile.delimiter)
-    if not reader.fieldnames or any(not field for field in reader.fieldnames):
-        raise ValueError("Missing or invalid CSV header")
-    lines = text.splitlines(keepends=True)
-    last = reader.line_num
-    for row in reader:
-        end = reader.line_num
-        raw = "".join(lines[last:end])
-        last = end
-        yield end, row, raw
+    # Capture precisely the physical lines consumed by csv.DictReader, including
+    # quoted multiline fields. Do not duplicate the whole decoded file.
+    with io.TextIOWrapper(io.BytesIO(data), encoding=profile.encoding,
+                          errors="strict", newline="") as stream:
+        consumed = []
+
+        def tracked_lines():
+            for line in stream:
+                consumed.append(line)
+                yield line
+
+        reader = csv.DictReader(tracked_lines(), delimiter=profile.delimiter)
+        if not reader.fieldnames or any(not field for field in reader.fieldnames):
+            raise ValueError("Missing or invalid CSV header")
+        if len(set(reader.fieldnames)) != len(reader.fieldnames):
+            raise ValueError("Duplicate CSV headers")
+        consumed.clear()
+        for row in reader:
+            raw = "".join(consumed)
+            consumed.clear()
+            yield reader.line_num, row, raw
 
 
 def _rows_xlsx(data):
@@ -55,7 +64,8 @@ def _rows_xlsx(data):
         book.close()
 
 
-def inspect_file(data, filename, profile, source, kind, start_date, end_date):
+def inspect_file(data, filename, profile, source, kind, start_date, end_date,
+                 *, record_limit=None, row_sink=None, include_keys=False):
     if kind not in {"external", "internal"}:
         raise ValueError("kind must be external or internal")
     if not data or len(data) > MAX_BYTES:
@@ -68,7 +78,8 @@ def inspect_file(data, filename, profile, source, kind, start_date, end_date):
     else:
         iterator = _rows_xlsx(data)
 
-    output, errors, natural_keys = [], [], set()
+    output, errors, natural_keys = [], [], {}
+    count = 0
     total = 0
     cols = profile.mapping
     for index, row, raw in iterator:
@@ -98,18 +109,23 @@ def inspect_file(data, filename, profile, source, kind, start_date, end_date):
             key = digest("\x1f".join(parts).encode("utf-8"))
             if key in natural_keys:
                 raise ValueError("Duplicate natural key within file")
-            natural_keys.add(key)
+            natural_keys[key] = index
             normalized = {
                 "reference": reference, "booked_date": booked.isoformat(),
                 "amount_minor": amount, "account": account,
                 "currency": currency_value, "counterparty": counterparty,
             }
-            output.append({
+            record = {
                 "row_number": index, "raw_text": raw, "natural_key": key,
                 "normalized": normalized, "reference": reference,
                 "booked_date": booked, "amount_minor": amount,
                 "account": account, "currency": currency_value, "counterparty": counterparty,
-            })
+            }
+            count += 1
+            if record_limit is None or len(output) < record_limit:
+                output.append(record)
+            if row_sink is not None:
+                row_sink(record)
             total += amount
         except (ValueError, TypeError, KeyError) as exc:
             if len(errors) < 200:
@@ -120,7 +136,10 @@ def inspect_file(data, filename, profile, source, kind, start_date, end_date):
                     "validation_error"
                 )
                 errors.append({"line": index, "type": issue_type, "message": message})
-    return {
-        "sha256": digest(data), "valid_rows": len(output), "total_minor": total,
+    result = {
+        "sha256": digest(data), "valid_rows": count, "total_minor": total,
         "errors": errors, "records": output, "filename": Path(filename).name,
     }
+    if include_keys:
+        result["keys"] = natural_keys
+    return result

@@ -51,8 +51,8 @@ jobs:
       - run: python -m app.demo_import --rows 120
       - run: python -m app.demo_import --rows 120
       - run: python -m pytest -q
-      - name: Verify v0.8.0 to v0.9.0 upgrade without financial data loss
-        run: python -m scripts.verify_upgrade --from-tag v0.8.0
+      - name: Verify v0.9.0 to v0.10.0 upgrade without financial data loss
+        run: python -m scripts.verify_upgrade --from-tag v0.9.0
       - name: Synthetic preview and database throughput protocol
         run: python -m scripts.benchmark --external 1000 --internal 1250 --preview 20000 --trials 3 --db-load --output /tmp/reconcilex-perf.json
       - uses: actions/upload-artifact@v4
@@ -89,6 +89,13 @@ jobs:
         with:
           name: reconcilex-e2e-multirule-synthetic
           path: /tmp/reconcilex-e2e-multirule.json
+          retention-days: 14
+      - name: Six formats, HTTP preview, keyset, export and concurrent worker acceptance
+        run: python -m scripts.performance_acceptance --pairs 300 --internal-extra 80 --rows 600 --preview-rows 20000 --runs 2 --output /tmp/reconcilex-v010.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reconcilex-v010-acceptance
+          path: /tmp/reconcilex-v010.json
           retention-days: 14
       - run: python -c "from app.api import app; assert '/api/v1/imports/commit' in app.openapi()['paths']"
       - name: HTTP application startup
@@ -174,7 +181,7 @@ jobs:
           dc="docker compose -f compose.yaml -f compose.secrets.yaml"
           $dc up -d --wait --wait-timeout 180
           curl --retry 20 --retry-all-errors --retry-delay 2 --max-time 5 --fail --silent --show-error http://127.0.0.1:8000/health/ready
-          $dc run --rm api python -c 'from app.api import app; assert app.version == "0.9.0"'
+          $dc run --rm api python -c 'from app.api import app; assert app.version == "0.10.0"'
           $dc run --rm api python -m app.seed
           $dc run --rm api python -m app.demo_import --rows 120
           $dc run --rm api python -m app.demo_import --rows 120

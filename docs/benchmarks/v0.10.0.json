@@ -1,0 +1,1292 @@
+{
+  "scenario": "v0.10.0-performance-acceptance",
+  "synthetic": true,
+  "host": {
+    "platform": "Linux-6.18.57-x86_64-with-glibc2.41",
+    "python": "3.12.14",
+    "cpu_count": 9,
+    "ram_gib": 9.73,
+    "cpu_model": "AMD EPYC 9V74 80-Core Processor",
+    "temporary_disk_free_bytes": 5140185088
+  },
+  "runs": [
+    {
+      "scenario": "PV-FIN-03-e2e",
+      "synthetic": true,
+      "run_id": "3590992409dc",
+      "host": {
+        "platform": "Linux-6.18.57-x86_64-with-glibc2.41",
+        "python": "3.12.14",
+        "cpu_count": 9,
+        "ram_gib": 9.73
+      },
+      "memory_peak_mib": 366.59,
+      "external_rows": 80000,
+      "internal_rows": 100000,
+      "pairs": 80000,
+      "tolerance_minor": 0,
+      "drift_minor": 0,
+      "matcher_mode": "indexed_exact",
+      "rules_mode": "single",
+      "results": {
+        "setup_ms": 21.488,
+        "preview": {
+          "external": {
+            "duration_ms": 913.441,
+            "rows": 80000,
+            "total_minor": 80000000,
+            "sha256": "2daca98452f292db58efa42adc95b088cd20492d21be72a52d90441b456f410d"
+          },
+          "internal": {
+            "duration_ms": 1176.952,
+            "rows": 100000,
+            "total_minor": 100000000,
+            "sha256": "05de126b17eb3b93edafbc66660edab61ea737576a3b0b662cac78fbab73cde0"
+          }
+        },
+        "import": {
+          "external": {
+            "duration_ms": 6644.403,
+            "row_count": 80000,
+            "total_minor": 80000000
+          },
+          "internal": {
+            "duration_ms": 8516.018,
+            "row_count": 100000,
+            "total_minor": 100000000
+          }
+        },
+        "duplicate_import_ms": {
+          "external": 12.827,
+          "internal": 13.696
+        },
+        "enqueue_ms": 12.791,
+        "reconcile_ms": 18353.127,
+        "verified": {
+          "approved_groups": 80000,
+          "active_members": 160000,
+          "open_issues": 0,
+          "approved_delta_minor": 0,
+          "totals_minor": {
+            "external": 80000000,
+            "internal": 100000000
+          },
+          "row_counts": {
+            "external": 80000,
+            "internal": 100000
+          }
+        },
+        "export_ms": 2488.308,
+        "export_bytes": 18180054,
+        "pagination_ms": 38.013,
+        "query_plans": {
+          "keyset": {
+            "Plan": {
+              "Node Type": "Limit",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Startup Cost": 0.42,
+              "Total Cost": 60.6,
+              "Plan Rows": 200,
+              "Plan Width": 20,
+              "Actual Startup Time": 0.02,
+              "Actual Total Time": 0.116,
+              "Actual Rows": 200,
+              "Actual Loops": 1,
+              "Shared Hit Blocks": 205,
+              "Shared Read Blocks": 1,
+              "Shared Dirtied Blocks": 0,
+              "Shared Written Blocks": 0,
+              "Local Hit Blocks": 0,
+              "Local Read Blocks": 0,
+              "Local Dirtied Blocks": 0,
+              "Local Written Blocks": 0,
+              "Temp Read Blocks": 0,
+              "Temp Written Blocks": 0,
+              "Plans": [
+                {
+                  "Node Type": "Index Only Scan",
+                  "Parent Relationship": "Outer",
+                  "Parallel Aware": false,
+                  "Async Capable": false,
+                  "Scan Direction": "Forward",
+                  "Index Name": "ix_records_scope_date_id",
+                  "Relation Name": "records",
+                  "Alias": "records",
+                  "Startup Cost": 0.42,
+                  "Total Cost": 26974.32,
+                  "Plan Rows": 89640,
+                  "Plan Width": 20,
+                  "Actual Startup Time": 0.019,
+                  "Actual Total Time": 0.105,
+                  "Actual Rows": 200,
+                  "Actual Loops": 1,
+                  "Index Cond": "((source_id = 'e3906316-feab-424c-8955-8cfca1765e70'::uuid) AND (period_id = '3dd7eee0-2097-4224-9dc8-533b6f880638'::uuid) AND (ROW(booked_date, id) > ROW('2099-01-14'::date, 'ffc7095c-c482-471d-879a-9e4dd25f38b2'::uuid)))",
+                  "Rows Removed by Index Recheck": 0,
+                  "Heap Fetches": 200,
+                  "Shared Hit Blocks": 205,
+                  "Shared Read Blocks": 1,
+                  "Shared Dirtied Blocks": 0,
+                  "Shared Written Blocks": 0,
+                  "Local Hit Blocks": 0,
+                  "Local Read Blocks": 0,
+                  "Local Dirtied Blocks": 0,
+                  "Local Written Blocks": 0,
+                  "Temp Read Blocks": 0,
+                  "Temp Written Blocks": 0
+                }
+              ]
+            },
+            "Planning": {
+              "Shared Hit Blocks": 0,
+              "Shared Read Blocks": 0,
+              "Shared Dirtied Blocks": 0,
+              "Shared Written Blocks": 0,
+              "Local Hit Blocks": 0,
+              "Local Read Blocks": 0,
+              "Local Dirtied Blocks": 0,
+              "Local Written Blocks": 0,
+              "Temp Read Blocks": 0,
+              "Temp Written Blocks": 0
+            },
+            "Planning Time": 0.096,
+            "Triggers": [],
+            "Execution Time": 0.134
+          },
+          "kind_keyset": {
+            "Plan": {
+              "Node Type": "Limit",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Startup Cost": 0.42,
+              "Total Cost": 93.73,
+              "Plan Rows": 200,
+              "Plan Width": 20,
+              "Actual Startup Time": 0.018,
+              "Actual Total Time": 0.112,
+              "Actual Rows": 200,
+              "Actual Loops": 1,
+              "Shared Hit Blocks": 200,
+              "Shared Read Blocks": 6,
+              "Shared Dirtied Blocks": 0,
+              "Shared Written Blocks": 0,
+              "Local Hit Blocks": 0,
+              "Local Read Blocks": 0,
+              "Local Dirtied Blocks": 0,
+              "Local Written Blocks": 0,
+              "Temp Read Blocks": 0,
+              "Temp Written Blocks": 0,
+              "Plans": [
+                {
+                  "Node Type": "Index Only Scan",
+                  "Parent Relationship": "Outer",
+                  "Parallel Aware": false,
+                  "Async Capable": false,
+                  "Scan Direction": "Forward",
+                  "Index Name": "ix_records_scope_kind_date_id",
+                  "Relation Name": "records",
+                  "Alias": "records",
+                  "Startup Cost": 0.42,
+                  "Total Cost": 23151.73,
+                  "Plan Rows": 49625,
+                  "Plan Width": 20,
+                  "Actual Startup Time": 0.018,
+                  "Actual Total Time": 0.1,
+                  "Actual Rows": 200,
+                  "Actual Loops": 1,
+                  "Index Cond": "((source_id = 'e3906316-feab-424c-8955-8cfca1765e70'::uuid) AND (period_id = '3dd7eee0-2097-4224-9dc8-533b6f880638'::uuid) AND (kind = 'internal'::text) AND (ROW(booked_date, id) > ROW('2099-01-14'::date, 'ffc7095c-c482-471d-879a-9e4dd25f38b2'::uuid)))",
+                  "Rows Removed by Index Recheck": 0,
+                  "Heap Fetches": 200,
+                  "Shared Hit Blocks": 200,
+                  "Shared Read Blocks": 6,
+                  "Shared Dirtied Blocks": 0,
+                  "Shared Written Blocks": 0,
+                  "Local Hit Blocks": 0,
+                  "Local Read Blocks": 0,
+                  "Local Dirtied Blocks": 0,
+                  "Local Written Blocks": 0,
+                  "Temp Read Blocks": 0,
+                  "Temp Written Blocks": 0
+                }
+              ]
+            },
+            "Planning": {
+              "Shared Hit Blocks": 3,
+              "Shared Read Blocks": 0,
+              "Shared Dirtied Blocks": 0,
+              "Shared Written Blocks": 0,
+              "Local Hit Blocks": 0,
+              "Local Read Blocks": 0,
+              "Local Dirtied Blocks": 0,
+              "Local Written Blocks": 0,
+              "Temp Read Blocks": 0,
+              "Temp Written Blocks": 0
+            },
+            "Planning Time": 0.069,
+            "Triggers": [],
+            "Execution Time": 0.125
+          }
+        },
+        "database_bytes": 300970467,
+        "postgres_version": "16.2",
+        "close_ms": 234.7,
+        "snapshot_sha256": "a100cdb8cd33fd79785ed99d4ef36b7364b58559a2a7b817af533f46ada8b2bd",
+        "wall_ms": 39164.531,
+        "process_cpu_s": 28.293,
+        "process_block_io": {
+          "input_blocks": 0,
+          "output_blocks": 0
+        }
+      }
+    },
+    {
+      "scenario": "PV-FIN-03-e2e",
+      "synthetic": true,
+      "run_id": "21fd829c9a7d",
+      "host": {
+        "platform": "Linux-6.18.57-x86_64-with-glibc2.41",
+        "python": "3.12.14",
+        "cpu_count": 9,
+        "ram_gib": 9.73
+      },
+      "memory_peak_mib": 391.08,
+      "external_rows": 80000,
+      "internal_rows": 100000,
+      "pairs": 80000,
+      "tolerance_minor": 0,
+      "drift_minor": 0,
+      "matcher_mode": "indexed_exact",
+      "rules_mode": "single",
+      "results": {
+        "setup_ms": 4.013,
+        "preview": {
+          "external": {
+            "duration_ms": 957.506,
+            "rows": 80000,
+            "total_minor": 80000000,
+            "sha256": "2daca98452f292db58efa42adc95b088cd20492d21be72a52d90441b456f410d"
+          },
+          "internal": {
+            "duration_ms": 1040.819,
+            "rows": 100000,
+            "total_minor": 100000000,
+            "sha256": "05de126b17eb3b93edafbc66660edab61ea737576a3b0b662cac78fbab73cde0"
+          }
+        },
+        "import": {
+          "external": {
+            "duration_ms": 6946.345,
+            "row_count": 80000,
+            "total_minor": 80000000
+          },
+          "internal": {
+            "duration_ms": 8793.842,
+            "row_count": 100000,
+            "total_minor": 100000000
+          }
+        },
+        "duplicate_import_ms": {
+          "external": 17.175,
+          "internal": 17.746
+        },
+        "enqueue_ms": 10.759,
+        "reconcile_ms": 22413.692,
+        "verified": {
+          "approved_groups": 80000,
+          "active_members": 160000,
+          "open_issues": 0,
+          "approved_delta_minor": 0,
+          "totals_minor": {
+            "external": 80000000,
+            "internal": 100000000
+          },
+          "row_counts": {
+            "external": 80000,
+            "internal": 100000
+          }
+        },
+        "export_ms": 1970.833,
+        "export_bytes": 18180054,
+        "pagination_ms": 41.971,
+        "query_plans": {
+          "keyset": {
+            "Plan": {
+              "Node Type": "Limit",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Startup Cost": 0.42,
+              "Total Cost": 321.87,
+              "Plan Rows": 200,
+              "Plan Width": 20,
+              "Actual Startup Time": 0.035,
+              "Actual Total Time": 0.282,
+              "Actual Rows": 200,
+              "Actual Loops": 1,
+              "Shared Hit Blocks": 204,
+              "Shared Read Blocks": 1,
+              "Shared Dirtied Blocks": 0,
+              "Shared Written Blocks": 0,
+              "Local Hit Blocks": 0,
+              "Local Read Blocks": 0,
+              "Local Dirtied Blocks": 0,
+              "Local Written Blocks": 0,
+              "Temp Read Blocks": 0,
+              "Temp Written Blocks": 0,
+              "Plans": [
+                {
+                  "Node Type": "Index Only Scan",
+                  "Parent Relationship": "Outer",
+                  "Parallel Aware": false,
+                  "Async Capable": false,
+                  "Scan Direction": "Forward",
+                  "Index Name": "ix_records_scope_date_id",
+                  "Relation Name": "records",
+                  "Alias": "records",
+                  "Startup Cost": 0.42,
+                  "Total Cost": 72815.82,
+                  "Plan Rows": 45304,
+                  "Plan Width": 20,
+                  "Actual Startup Time": 0.034,
+                  "Actual Total Time": 0.27,
+                  "Actual Rows": 200,
+                  "Actual Loops": 1,
+                  "Index Cond": "((source_id = '357e137c-95dd-4771-8d68-a55988189f7d'::uuid) AND (period_id = 'e22285e1-b594-4dd2-8cf7-4ee7cfd58a10'::uuid) AND (ROW(booked_date, id) > ROW('2099-01-14'::date, 'ffd83c27-dc55-4417-ba15-e43becaa349e'::uuid)))",
+                  "Rows Removed by Index Recheck": 0,
+                  "Heap Fetches": 200,
+                  "Shared Hit Blocks": 204,
+                  "Shared Read Blocks": 1,
+                  "Shared Dirtied Blocks": 0,
+                  "Shared Written Blocks": 0,
+                  "Local Hit Blocks": 0,
+                  "Local Read Blocks": 0,
+                  "Local Dirtied Blocks": 0,
+                  "Local Written Blocks": 0,
+                  "Temp Read Blocks": 0,
+                  "Temp Written Blocks": 0
+                }
+              ]
+            },
+            "Planning": {
+              "Shared Hit Blocks": 0,
+              "Shared Read Blocks": 0,
+              "Shared Dirtied Blocks": 0,
+              "Shared Written Blocks": 0,
+              "Local Hit Blocks": 0,
+              "Local Read Blocks": 0,
+              "Local Dirtied Blocks": 0,
+              "Local Written Blocks": 0,
+              "Temp Read Blocks": 0,
+              "Temp Written Blocks": 0
+            },
+            "Planning Time": 0.101,
+            "Triggers": [],
+            "Execution Time": 0.298
+          },
+          "kind_keyset": {
+            "Plan": {
+              "Node Type": "Limit",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Startup Cost": 0.42,
+              "Total Cost": 441.81,
+              "Plan Rows": 200,
+              "Plan Width": 20,
+              "Actual Startup Time": 0.02,
+              "Actual Total Time": 0.148,
+              "Actual Rows": 200,
+              "Actual Loops": 1,
+              "Shared Hit Blocks": 200,
+              "Shared Read Blocks": 6,
+              "Shared Dirtied Blocks": 0,
+              "Shared Written Blocks": 0,
+              "Local Hit Blocks": 0,
+              "Local Read Blocks": 0,
+              "Local Dirtied Blocks": 0,
+              "Local Written Blocks": 0,
+              "Temp Read Blocks": 0,
+              "Temp Written Blocks": 0,
+              "Plans": [
+                {
+                  "Node Type": "Index Only Scan",
+                  "Parent Relationship": "Outer",
+                  "Parallel Aware": false,
+                  "Async Capable": false,
+                  "Scan Direction": "Forward",
+                  "Index Name": "ix_records_scope_kind_date_id",
+                  "Relation Name": "records",
+                  "Alias": "records",
+                  "Startup Cost": 0.42,
+                  "Total Cost": 55291.24,
+                  "Plan Rows": 25053,
+                  "Plan Width": 20,
+                  "Actual Startup Time": 0.02,
+                  "Actual Total Time": 0.137,
+                  "Actual Rows": 200,
+                  "Actual Loops": 1,
+                  "Index Cond": "((source_id = '357e137c-95dd-4771-8d68-a55988189f7d'::uuid) AND (period_id = 'e22285e1-b594-4dd2-8cf7-4ee7cfd58a10'::uuid) AND (kind = 'internal'::text) AND (ROW(booked_date, id) > ROW('2099-01-14'::date, 'ffd83c27-dc55-4417-ba15-e43becaa349e'::uuid)))",
+                  "Rows Removed by Index Recheck": 0,
+                  "Heap Fetches": 200,
+                  "Shared Hit Blocks": 200,
+                  "Shared Read Blocks": 6,
+                  "Shared Dirtied Blocks": 0,
+                  "Shared Written Blocks": 0,
+                  "Local Hit Blocks": 0,
+                  "Local Read Blocks": 0,
+                  "Local Dirtied Blocks": 0,
+                  "Local Written Blocks": 0,
+                  "Temp Read Blocks": 0,
+                  "Temp Written Blocks": 0
+                }
+              ]
+            },
+            "Planning": {
+              "Shared Hit Blocks": 3,
+              "Shared Read Blocks": 0,
+              "Shared Dirtied Blocks": 0,
+              "Shared Written Blocks": 0,
+              "Local Hit Blocks": 0,
+              "Local Read Blocks": 0,
+              "Local Dirtied Blocks": 0,
+              "Local Written Blocks": 0,
+              "Temp Read Blocks": 0,
+              "Temp Written Blocks": 0
+            },
+            "Planning Time": 0.065,
+            "Triggers": [],
+            "Execution Time": 0.16
+          }
+        },
+        "database_bytes": 593031651,
+        "postgres_version": "16.2",
+        "close_ms": 177.511,
+        "snapshot_sha256": "4f8e77e0dbed684495a88011d434299fbe6154ec2e7840196540e0a0f3f50e91",
+        "wall_ms": 43007.807,
+        "process_cpu_s": 30.627,
+        "process_block_io": {
+          "input_blocks": 0,
+          "output_blocks": 0
+        }
+      }
+    },
+    {
+      "scenario": "PV-FIN-03-e2e",
+      "synthetic": true,
+      "run_id": "c9b30991641c",
+      "host": {
+        "platform": "Linux-6.18.57-x86_64-with-glibc2.41",
+        "python": "3.12.14",
+        "cpu_count": 9,
+        "ram_gib": 9.73
+      },
+      "memory_peak_mib": 395.39,
+      "external_rows": 80000,
+      "internal_rows": 100000,
+      "pairs": 80000,
+      "tolerance_minor": 0,
+      "drift_minor": 0,
+      "matcher_mode": "indexed_exact",
+      "rules_mode": "single",
+      "results": {
+        "setup_ms": 3.153,
+        "preview": {
+          "external": {
+            "duration_ms": 878.188,
+            "rows": 80000,
+            "total_minor": 80000000,
+            "sha256": "2daca98452f292db58efa42adc95b088cd20492d21be72a52d90441b456f410d"
+          },
+          "internal": {
+            "duration_ms": 1126.718,
+            "rows": 100000,
+            "total_minor": 100000000,
+            "sha256": "05de126b17eb3b93edafbc66660edab61ea737576a3b0b662cac78fbab73cde0"
+          }
+        },
+        "import": {
+          "external": {
+            "duration_ms": 6707.411,
+            "row_count": 80000,
+            "total_minor": 80000000
+          },
+          "internal": {
+            "duration_ms": 8577.551,
+            "row_count": 100000,
+            "total_minor": 100000000
+          }
+        },
+        "duplicate_import_ms": {
+          "external": 16.242,
+          "internal": 20.93
+        },
+        "enqueue_ms": 10.888,
+        "reconcile_ms": 22518.677,
+        "verified": {
+          "approved_groups": 80000,
+          "active_members": 160000,
+          "open_issues": 0,
+          "approved_delta_minor": 0,
+          "totals_minor": {
+            "external": 80000000,
+            "internal": 100000000
+          },
+          "row_counts": {
+            "external": 80000,
+            "internal": 100000
+          }
+        },
+        "export_ms": 1883.734,
+        "export_bytes": 18180054,
+        "pagination_ms": 38.857,
+        "query_plans": {
+          "keyset": {
+            "Plan": {
+              "Node Type": "Limit",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Startup Cost": 0.42,
+              "Total Cost": 514.27,
+              "Plan Rows": 200,
+              "Plan Width": 20,
+              "Actual Startup Time": 0.035,
+              "Actual Total Time": 0.243,
+              "Actual Rows": 200,
+              "Actual Loops": 1,
+              "Shared Hit Blocks": 205,
+              "Shared Read Blocks": 1,
+              "Shared Dirtied Blocks": 0,
+              "Shared Written Blocks": 0,
+              "Local Hit Blocks": 0,
+              "Local Read Blocks": 0,
+              "Local Dirtied Blocks": 0,
+              "Local Written Blocks": 0,
+              "Temp Read Blocks": 0,
+              "Temp Written Blocks": 0,
+              "Plans": [
+                {
+                  "Node Type": "Index Only Scan",
+                  "Parent Relationship": "Outer",
+                  "Parallel Aware": false,
+                  "Async Capable": false,
+                  "Scan Direction": "Forward",
+                  "Index Name": "ix_records_scope_date_id",
+                  "Relation Name": "records",
+                  "Alias": "records",
+                  "Startup Cost": 0.42,
+                  "Total Cost": 78559.59,
+                  "Plan Rows": 30577,
+                  "Plan Width": 20,
+                  "Actual Startup Time": 0.034,
+                  "Actual Total Time": 0.231,
+                  "Actual Rows": 200,
+                  "Actual Loops": 1,
+                  "Index Cond": "((source_id = '7dbe3b8b-81bf-4a53-80e9-b7541b2dc764'::uuid) AND (period_id = '787ede74-322f-476b-864f-124ad97bf606'::uuid) AND (ROW(booked_date, id) > ROW('2099-01-14'::date, 'ffbfc39f-b849-4853-872b-f64f1665e887'::uuid)))",
+                  "Rows Removed by Index Recheck": 0,
+                  "Heap Fetches": 200,
+                  "Shared Hit Blocks": 205,
+                  "Shared Read Blocks": 1,
+                  "Shared Dirtied Blocks": 0,
+                  "Shared Written Blocks": 0,
+                  "Local Hit Blocks": 0,
+                  "Local Read Blocks": 0,
+                  "Local Dirtied Blocks": 0,
+                  "Local Written Blocks": 0,
+                  "Temp Read Blocks": 0,
+                  "Temp Written Blocks": 0
+                }
+              ]
+            },
+            "Planning": {
+              "Shared Hit Blocks": 0,
+              "Shared Read Blocks": 0,
+              "Shared Dirtied Blocks": 0,
+              "Shared Written Blocks": 0,
+              "Local Hit Blocks": 0,
+              "Local Read Blocks": 0,
+              "Local Dirtied Blocks": 0,
+              "Local Written Blocks": 0,
+              "Temp Read Blocks": 0,
+              "Temp Written Blocks": 0
+            },
+            "Planning Time": 0.1,
+            "Triggers": [],
+            "Execution Time": 0.259
+          },
+          "kind_keyset": {
+            "Plan": {
+              "Node Type": "Limit",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Startup Cost": 0.42,
+              "Total Cost": 602.39,
+              "Plan Rows": 200,
+              "Plan Width": 20,
+              "Actual Startup Time": 0.054,
+              "Actual Total Time": 0.187,
+              "Actual Rows": 200,
+              "Actual Loops": 1,
+              "Shared Hit Blocks": 200,
+              "Shared Read Blocks": 6,
+              "Shared Dirtied Blocks": 0,
+              "Shared Written Blocks": 0,
+              "Local Hit Blocks": 0,
+              "Local Read Blocks": 0,
+              "Local Dirtied Blocks": 0,
+              "Local Written Blocks": 0,
+              "Temp Read Blocks": 0,
+              "Temp Written Blocks": 0,
+              "Plans": [
+                {
+                  "Node Type": "Index Only Scan",
+                  "Parent Relationship": "Outer",
+                  "Parallel Aware": false,
+                  "Async Capable": false,
+                  "Scan Direction": "Forward",
+                  "Index Name": "ix_records_scope_kind_date_id",
+                  "Relation Name": "records",
+                  "Alias": "records",
+                  "Startup Cost": 0.42,
+                  "Total Cost": 51588.44,
+                  "Plan Rows": 17140,
+                  "Plan Width": 20,
+                  "Actual Startup Time": 0.054,
+                  "Actual Total Time": 0.175,
+                  "Actual Rows": 200,
+                  "Actual Loops": 1,
+                  "Index Cond": "((source_id = '7dbe3b8b-81bf-4a53-80e9-b7541b2dc764'::uuid) AND (period_id = '787ede74-322f-476b-864f-124ad97bf606'::uuid) AND (kind = 'internal'::text) AND (ROW(booked_date, id) > ROW('2099-01-14'::date, 'ffbfc39f-b849-4853-872b-f64f1665e887'::uuid)))",
+                  "Rows Removed by Index Recheck": 0,
+                  "Heap Fetches": 200,
+                  "Shared Hit Blocks": 200,
+                  "Shared Read Blocks": 6,
+                  "Shared Dirtied Blocks": 0,
+                  "Shared Written Blocks": 0,
+                  "Local Hit Blocks": 0,
+                  "Local Read Blocks": 0,
+                  "Local Dirtied Blocks": 0,
+                  "Local Written Blocks": 0,
+                  "Temp Read Blocks": 0,
+                  "Temp Written Blocks": 0
+                }
+              ]
+            },
+            "Planning": {
+              "Shared Hit Blocks": 3,
+              "Shared Read Blocks": 0,
+              "Shared Dirtied Blocks": 0,
+              "Shared Written Blocks": 0,
+              "Local Hit Blocks": 0,
+              "Local Read Blocks": 0,
+              "Local Dirtied Blocks": 0,
+              "Local Written Blocks": 0,
+              "Temp Read Blocks": 0,
+              "Temp Written Blocks": 0
+            },
+            "Planning Time": 0.064,
+            "Triggers": [],
+            "Execution Time": 0.199
+          }
+        },
+        "database_bytes": 896160227,
+        "postgres_version": "16.2",
+        "close_ms": 212.038,
+        "snapshot_sha256": "989b19538c724305c487279a41899182824138f9c2a680c12b56f3627d5038e9",
+        "wall_ms": 42738.221,
+        "process_cpu_s": 30.088,
+        "process_block_io": {
+          "input_blocks": 0,
+          "output_blocks": 0
+        }
+      }
+    }
+  ],
+  "complete": true,
+  "latency_ms": {
+    "reconcile_ms": {
+      "p50": 22413.692,
+      "p95": 22518.677
+    },
+    "close_ms": {
+      "p50": 212.038,
+      "p95": 234.7
+    },
+    "wall_ms": {
+      "p50": 42738.221,
+      "p95": 43007.807
+    },
+    "export_ms": {
+      "p50": 1970.833,
+      "p95": 2488.308
+    },
+    "pagination_ms": {
+      "p50": 38.857,
+      "p95": 41.971
+    },
+    "preview_external_ms": {
+      "p50": 913.441,
+      "p95": 957.506
+    },
+    "preview_internal_ms": {
+      "p50": 1126.718,
+      "p95": 1176.952
+    },
+    "import_external_ms": {
+      "p50": 6707.411,
+      "p95": 6946.345
+    },
+    "import_internal_ms": {
+      "p50": 8577.551,
+      "p95": 8793.842
+    }
+  },
+  "six_formats": {
+    "files": [
+      {
+        "file": "01_external_rub_aug.csv",
+        "rows": 25000,
+        "total_minor": 351459260,
+        "preview_ms": 275.111,
+        "commit_ms": 2335.914,
+        "repeat_ms": 7.337
+      },
+      {
+        "file": "02_internal_rub_aug.csv",
+        "rows": 25000,
+        "total_minor": 351449259,
+        "preview_ms": 343.261,
+        "commit_ms": 2016.76,
+        "repeat_ms": 7.127
+      },
+      {
+        "file": "03_external_eur_sep.csv",
+        "rows": 25000,
+        "total_minor": 351371260,
+        "preview_ms": 3314.376,
+        "commit_ms": 6973.554,
+        "repeat_ms": 8.598
+      },
+      {
+        "file": "04_internal_eur_sep.csv",
+        "rows": 25000,
+        "total_minor": 351371260,
+        "preview_ms": 3321.001,
+        "commit_ms": 8833.331,
+        "repeat_ms": 8.094
+      },
+      {
+        "file": "05_external_rub_oct.xlsx",
+        "rows": 25000,
+        "total_minor": 351371260,
+        "preview_ms": 2825.975,
+        "commit_ms": 8432.77,
+        "repeat_ms": 9.717
+      },
+      {
+        "file": "06_internal_rub_oct.xlsx",
+        "rows": 25000,
+        "total_minor": 351371260,
+        "preview_ms": 2947.728,
+        "commit_ms": 6315.446,
+        "repeat_ms": 18.001
+      }
+    ],
+    "rows": 150000,
+    "concurrent_import_worker_ms": 12168.151,
+    "concurrent_worker_ms": 8725.084,
+    "worker_state": "done",
+    "preview_rows": 20000,
+    "preview_ms": [
+      246.602,
+      225.469,
+      214.693
+    ],
+    "preview_p50_ms": 225.469,
+    "preview_p95_ms": 246.602,
+    "wall_ms": 31239.071
+  },
+  "process_peak_mib": 395.39,
+  "measured_stand": {
+    "name": "ephemeral Linux test executor / PostgreSQL 16.2 / TCP loopback",
+    "storage": "tmpfs /tmp (not production SSD); local original-file storage",
+    "benchmark_date_utc": "2026-11-28",
+    "limitations": "TestClient in-process HTTP ASGI, synthetic data, 3 runs, cumulative Python ru_maxrss, no PostgreSQL process memory/physical disk IOPS measurement; separate six-format run with two distinct operators; overlapping local test runs, not controlled hardware isolation."
+  },
+  "baseline_v090": {
+    "scenario": "PV-FIN-03-e2e",
+    "synthetic": true,
+    "run_id": "9467ac827b31",
+    "host": {
+      "platform": "Linux-6.18.57-x86_64-with-glibc2.41",
+      "python": "3.12.14",
+      "cpu_count": 9,
+      "ram_gib": 9.73
+    },
+    "memory_peak_mib": 692.61,
+    "external_rows": 80000,
+    "internal_rows": 100000,
+    "pairs": 80000,
+    "tolerance_minor": 0,
+    "drift_minor": 0,
+    "matcher_mode": "indexed_exact",
+    "rules_mode": "single",
+    "results": {
+      "setup_ms": 21.848,
+      "preview": {
+        "external": {
+          "duration_ms": 1047.211,
+          "rows": 80000,
+          "total_minor": 80000000,
+          "sha256": "2daca98452f292db58efa42adc95b088cd20492d21be72a52d90441b456f410d"
+        },
+        "internal": {
+          "duration_ms": 1134.561,
+          "rows": 100000,
+          "total_minor": 100000000,
+          "sha256": "05de126b17eb3b93edafbc66660edab61ea737576a3b0b662cac78fbab73cde0"
+        }
+      },
+      "import": {
+        "external": {
+          "duration_ms": 15898.04,
+          "row_count": 80000,
+          "total_minor": 80000000
+        },
+        "internal": {
+          "duration_ms": 19994.28,
+          "row_count": 100000,
+          "total_minor": 100000000
+        }
+      },
+      "duplicate_import_ms": {
+        "external": 877.438,
+        "internal": 1283.06
+      },
+      "enqueue_ms": 13.55,
+      "reconcile_ms": 17690.907,
+      "verified": {
+        "approved_groups": 80000,
+        "active_members": 160000,
+        "open_issues": 0,
+        "approved_delta_minor": 0,
+        "totals_minor": {
+          "external": 80000000,
+          "internal": 100000000
+        },
+        "row_counts": {
+          "external": 80000,
+          "internal": 100000
+        }
+      },
+      "close_ms": 239.184,
+      "snapshot_sha256": "682eefe0c785a86d0ad14206da9916b5150352a33c9ff9430b7a4c47cf9c42f5",
+      "wall_ms": 58754.185
+    }
+  },
+  "six_formats_two_operators": {
+    "scenario": "v0.10.0-performance-acceptance",
+    "synthetic": true,
+    "host": {
+      "platform": "Linux-6.18.57-x86_64-with-glibc2.41",
+      "python": "3.12.14",
+      "cpu_count": 9,
+      "ram_gib": 9.73,
+      "cpu_model": "AMD EPYC 9V74 80-Core Processor",
+      "temporary_disk_free_bytes": 3055181824
+    },
+    "runs": [],
+    "complete": true,
+    "latency_ms": {},
+    "six_formats": {
+      "files": [
+        {
+          "file": "01_external_rub_aug.csv",
+          "rows": 25000,
+          "total_minor": 351459260,
+          "bytes": 725167,
+          "sha256": "b3614eed6df145cfa8def25c8b99e555bd0b9271584e876c3c53297be021e9f8",
+          "preview_ms": 271.489,
+          "commit_ms": 2160.14,
+          "repeat_ms": 10.253
+        },
+        {
+          "file": "02_internal_rub_aug.csv",
+          "rows": 25000,
+          "total_minor": 351449259,
+          "bytes": 725166,
+          "sha256": "c6769671f4d660c3c3ac17b76cd3e340caf03c81f034d362ad6f234b3957f713",
+          "preview_ms": 267.983,
+          "commit_ms": 2087.378,
+          "repeat_ms": 9.434
+        },
+        {
+          "file": "03_external_eur_sep.csv",
+          "rows": 25000,
+          "total_minor": 351371260,
+          "bytes": 725167,
+          "sha256": "44ba1cd4a8c58147c9654034c3543c1bb8e4ae8a1785ff9642c22417a92ecc69",
+          "preview_ms": 5539.157,
+          "commit_ms": 4528.025,
+          "repeat_ms": 42.515
+        },
+        {
+          "file": "04_internal_eur_sep.csv",
+          "rows": 25000,
+          "total_minor": 351371260,
+          "bytes": 725167,
+          "sha256": "e96cc3774c22ae239ec65cb06d09fc31f44360e0d363ed18ebdf8459cf4af3a6",
+          "preview_ms": 5546.291,
+          "commit_ms": 7279.652,
+          "repeat_ms": 21.228
+        },
+        {
+          "file": "05_external_rub_oct.xlsx",
+          "rows": 25000,
+          "total_minor": 351371260,
+          "bytes": 448226,
+          "sha256": "e8d8680686e3d3b512237b28fd9a063547e1f6ffd83bee9b90bf7d2d5b9f9b22",
+          "preview_ms": 3218.749,
+          "commit_ms": 6051.091,
+          "repeat_ms": 10.668
+        },
+        {
+          "file": "06_internal_rub_oct.xlsx",
+          "rows": 25000,
+          "total_minor": 351371260,
+          "bytes": 448586,
+          "sha256": "546a07091a01607ae1b815af64c579f7055ea4c216efc8d793dc640715b02356",
+          "preview_ms": 2793.039,
+          "commit_ms": 8533.913,
+          "repeat_ms": 69.676
+        }
+      ],
+      "rows": 150000,
+      "concurrent_import_worker_ms": 12851.896,
+      "concurrent_worker_ms": 9756.83,
+      "worker_state": "done",
+      "concurrent_distinct_operators": 2,
+      "issue_queue_ms": 11.716,
+      "verified_open_issues": 2,
+      "preview_rows": 20000,
+      "preview_ms": [
+        209.712,
+        209.012,
+        237.249
+      ],
+      "preview_p50_ms": 209.712,
+      "preview_p95_ms": 237.249,
+      "wall_ms": 31914.318
+    },
+    "process_peak_mib": 199.01
+  },
+  "matcher_profile": {
+    "v0.9.0": {
+      "host": {
+        "platform": "Linux-6.18.57-x86_64-with-glibc2.41",
+        "python": "3.12.14",
+        "cpu_count": 9,
+        "ram_gib": 9.73
+      },
+      "synthetic": true,
+      "cases": [
+        {
+          "scenario": "narrow_date_large_equal_sum",
+          "rows": 20000,
+          "queries": 2000,
+          "build_ms": 31.858,
+          "query_ms": 12104.14,
+          "profile_total_calls": 40014001,
+          "profile_top": [
+            {
+              "file": "service.py",
+              "line": 344,
+              "function": "_rule_candidates",
+              "calls": 2000,
+              "cumulative_s": 12.091231
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "function": "<built-in method builtins.abs>",
+              "calls": 40000000,
+              "cumulative_s": 2.532977
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "function": "<built-in method _bisect.bisect_left>",
+              "calls": 2000,
+              "cumulative_s": 0.004949
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "function": "<built-in method _bisect.bisect_right>",
+              "calls": 2000,
+              "cumulative_s": 0.004777
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "function": "<method 'get' of 'dict' objects>",
+              "calls": 4000,
+              "cumulative_s": 0.00289
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "function": "<method 'append' of 'list' objects>",
+              "calls": 2000,
+              "cumulative_s": 0.000865
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "function": "<built-in method builtins.len>",
+              "calls": 2000,
+              "cumulative_s": 0.000503
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "function": "<method 'disable' of '_lsprof.Profiler' objects>",
+              "calls": 1,
+              "cumulative_s": 0.000108
+            }
+          ]
+        },
+        {
+          "scenario": "equal_amount_forbidden",
+          "rows": 20000,
+          "queries": 2000,
+          "build_ms": 6.989,
+          "query_ms": 120.502,
+          "profile_total_calls": 56001,
+          "profile_top": [
+            {
+              "file": "service.py",
+              "line": 344,
+              "function": "_rule_candidates",
+              "calls": 2000,
+              "cumulative_s": 0.118476
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "function": "<method 'append' of 'list' objects>",
+              "calls": 22000,
+              "cumulative_s": 0.002585
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "function": "<built-in method builtins.len>",
+              "calls": 22000,
+              "cumulative_s": 0.001679
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "function": "<built-in method _bisect.bisect_left>",
+              "calls": 2000,
+              "cumulative_s": 0.000654
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "function": "<method 'get' of 'dict' objects>",
+              "calls": 4000,
+              "cumulative_s": 0.000651
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "function": "<built-in method _bisect.bisect_right>",
+              "calls": 2000,
+              "cumulative_s": 0.000468
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "function": "<method 'add' of 'set' objects>",
+              "calls": 2000,
+              "cumulative_s": 0.00028
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "function": "<method 'disable' of '_lsprof.Profiler' objects>",
+              "calls": 1,
+              "cumulative_s": 2.6e-05
+            }
+          ]
+        }
+      ],
+      "peak_mib": 76.59,
+      "profiling": "cProfile (timings include instrumentation)"
+    },
+    "v0.10.0": {
+      "host": {
+        "platform": "Linux-6.18.57-x86_64-with-glibc2.41",
+        "python": "3.12.14",
+        "cpu_count": 9,
+        "ram_gib": 9.73
+      },
+      "synthetic": true,
+      "cases": [
+        {
+          "scenario": "narrow_date_large_equal_sum",
+          "rows": 20000,
+          "queries": 2000,
+          "build_ms": 50.779,
+          "query_ms": 14.48,
+          "profile_total_calls": 40001,
+          "profile_top": [
+            {
+              "file": "service.py",
+              "line": 404,
+              "function": "_rule_candidates",
+              "calls": 2000,
+              "cumulative_s": 0.01373
+            },
+            {
+              "file": "heapq.py",
+              "line": 316,
+              "function": "merge",
+              "calls": 4000,
+              "cumulative_s": 0.005172
+            },
+            {
+              "file": "service.py",
+              "line": 361,
+              "function": "candidates",
+              "calls": 2000,
+              "cumulative_s": 0.003822
+            },
+            {
+              "file": "service.py",
+              "line": 320,
+              "function": "between",
+              "calls": 4000,
+              "cumulative_s": 0.001577
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "function": "<built-in method _bisect.bisect_left>",
+              "calls": 4000,
+              "cumulative_s": 0.000564
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "function": "<built-in method _bisect.bisect_right>",
+              "calls": 4000,
+              "cumulative_s": 0.000532
+            },
+            {
+              "file": "service.py",
+              "line": 366,
+              "function": "<genexpr>",
+              "calls": 4000,
+              "cumulative_s": 0.000511
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "function": "<method 'get' of 'dict' objects>",
+              "calls": 4000,
+              "cumulative_s": 0.00049
+            },
+            {
+              "file": "service.py",
+              "line": 344,
+              "function": "_amount_order",
+              "calls": 2000,
+              "cumulative_s": 0.000241
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "function": "<method 'toordinal' of 'datetime.date' objects>",
+              "calls": 2000,
+              "cumulative_s": 0.000213
+            }
+          ]
+        },
+        {
+          "scenario": "equal_amount_forbidden",
+          "rows": 20000,
+          "queries": 2000,
+          "build_ms": 7.77,
+          "query_ms": 13.954,
+          "profile_total_calls": 41998,
+          "profile_top": [
+            {
+              "file": "service.py",
+              "line": 404,
+              "function": "_rule_candidates",
+              "calls": 2000,
+              "cumulative_s": 0.011892
+            },
+            {
+              "file": "service.py",
+              "line": 320,
+              "function": "between",
+              "calls": 24000,
+              "cumulative_s": 0.00707
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "function": "<method 'get' of 'dict' objects>",
+              "calls": 4000,
+              "cumulative_s": 0.000488
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "function": "<built-in method _bisect.bisect_left>",
+              "calls": 2000,
+              "cumulative_s": 0.00038
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "function": "<built-in method _bisect.bisect_right>",
+              "calls": 2000,
+              "cumulative_s": 0.000349
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "function": "<method 'append' of 'list' objects>",
+              "calls": 3997,
+              "cumulative_s": 0.000342
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "function": "<method 'toordinal' of 'datetime.date' objects>",
+              "calls": 2000,
+              "cumulative_s": 0.0002
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "function": "<method 'add' of 'set' objects>",
+              "calls": 2000,
+              "cumulative_s": 0.000196
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "function": "<method 'disable' of '_lsprof.Profiler' objects>",
+              "calls": 1,
+              "cumulative_s": 1.6e-05
+            }
+          ]
+        }
+      ],
+      "peak_mib": 78.78,
+      "profiling": "cProfile (timings include instrumentation)"
+    }
+  }
+}
