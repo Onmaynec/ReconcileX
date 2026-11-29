@@ -1,7 +1,10 @@
-# Remain on PostgreSQL 16; Alpine security patches and native su-exec replace
-# the upstream gosu Go binary whose embedded stdlib has known fixed CVEs.
+# Remain on PostgreSQL 16; replace the upstream gosu Go binary whose embedded
+# stdlib has known fixed CVEs. The pinned upstream entrypoint has one gosu call.
 FROM postgres:16.16-alpine3.24
 RUN apk upgrade --no-cache && apk add --no-cache su-exec \
+    && test "$(grep -c 'exec gosu postgres' /usr/local/bin/docker-entrypoint.sh)" = 1 \
+    && sed -i 's/exec gosu postgres/exec su-exec postgres/' /usr/local/bin/docker-entrypoint.sh \
+    && ! grep -q 'exec gosu' /usr/local/bin/docker-entrypoint.sh \
     && rm -f /usr/local/bin/gosu \
-    && ln -s "$(command -v su-exec)" /usr/local/bin/gosu \
-    && gosu postgres id -u
+    && test ! -e /usr/local/bin/gosu \
+    && su-exec postgres id -u
