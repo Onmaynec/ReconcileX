@@ -7,8 +7,10 @@ COPY ops/offsite.py ops/integrity.py ops/recovery.py /opt/reconcilex/ops/
 COPY reconcilex_config.py /opt/reconcilex/reconcilex_config.py
 # Existing v0.11 Debian image used postgres UID/GID 999. Keep the owner of
 # existing backup_data volumes when changing the base to Alpine.
-RUN addgroup -S -g 999 rxbackup && adduser -S -D -u 999 -G rxbackup rxbackup \
+RUN (awk -F: '$3 == 999 {found=1} END {exit !found}' /etc/group || addgroup -S -g 999 rxbackup) \
+    && (awk -F: '$3 == 999 {found=1} END {exit !found}' /etc/passwd || printf '%s\n' 'rxbackup:x:999:999:Backup service:/var/backups/reconcilex:/sbin/nologin' >> /etc/passwd) \
     && mkdir -p /var/backups/reconcilex && chown 999:999 /var/backups/reconcilex
+ENV HOME=/var/backups/reconcilex
 USER 999:999
 ENTRYPOINT ["python3", "/opt/reconcilex/backup.py"]
 CMD ["schedule"]
