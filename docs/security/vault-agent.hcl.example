@@ -1,0 +1,27 @@
+# EXAMPLE, not a complete agent identity configuration.
+# Configure auto_auth using the deployment platform's workload identity.
+# Vault policy: read only the dedicated v2 KV path, no list/write/admin.
+vault {
+  address = "https://vault.example.invalid"
+  ca_cert = "/etc/vault-agent/ca.pem"
+}
+# Supply a deployment-specific auto_auth stanza here; never embed a token.
+template {
+  destination = "/var/lib/reconcilex/enterprise/jwt_keyring.json"
+  perms = "0440"
+  contents = "{{ with secret \"kv/data/reconcilex/enterprise\" }}{{ .Data.data.jwt_keyring | toJSON }}{{ end }}"
+  error_on_missing_key = true
+}
+template {
+  destination = "/var/lib/reconcilex/enterprise/mfa_keyring.json"
+  perms = "0440"
+  contents = "{{ with secret \"kv/data/reconcilex/enterprise\" }}{{ .Data.data.mfa_keyring | toJSON }}{{ end }}"
+  error_on_missing_key = true
+}
+# Only when OIDC is enabled:
+# template {
+#   destination = "/var/lib/reconcilex/enterprise/oidc_client_secret"
+#   perms = "0440"
+#   contents = "{{ with secret \"kv/data/reconcilex/enterprise\" }}{{ .Data.data.oidc_client_secret }}{{ end }}"
+#   error_on_missing_key = true
+# }

@@ -26,6 +26,7 @@ class User(Base):
     role = Column(String(20), nullable=False)
     enabled = Column(Boolean, nullable=False, default=True)
     token_epoch = Column(Integer, nullable=False, default=0, server_default=text("0"))
+    is_service = Column(Boolean, nullable=False, default=False, server_default=text("false"))
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
@@ -285,3 +286,58 @@ class IssueAssignment(Base):
     owner_id = Column(Uuid(as_uuid=True), ForeignKey("users.id"), nullable=False)
     assigned_by = Column(Uuid(as_uuid=True), ForeignKey("users.id"), nullable=False)
     updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class LoginSession(Base):
+    __tablename__ = "login_sessions"
+    id = Column(Uuid(as_uuid=True), primary_key=True, default=uid)
+    user_id = Column(Uuid(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True)
+    epoch = Column(Integer, nullable=False)
+    method = Column(String(20), nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    revoked_at = Column(DateTime(timezone=True))
+
+
+class MfaCredential(Base):
+    __tablename__ = "mfa_credentials"
+    user_id = Column(Uuid(as_uuid=True), ForeignKey("users.id"), primary_key=True)
+    encrypted_secret = Column(Text, nullable=False)
+    enabled = Column(Boolean, nullable=False, default=False)
+    pending_until = Column(DateTime(timezone=True))
+    last_step = Column(BigInteger)
+
+
+class ServiceToken(Base):
+    __tablename__ = "service_tokens"
+    id = Column(Uuid(as_uuid=True), primary_key=True, default=uid)
+    user_id = Column(Uuid(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True)
+    token_sha256 = Column(String(64), unique=True, nullable=False)
+    name = Column(String(100), nullable=False)
+    scopes = Column(JSON, nullable=False)
+    source_ids = Column(JSON, nullable=False)
+    issued_by = Column(Uuid(as_uuid=True), ForeignKey("users.id"), nullable=False)
+    epoch = Column(Integer, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    revoked_at = Column(DateTime(timezone=True))
+
+
+class OidcIdentity(Base):
+    __tablename__ = "oidc_identities"
+    user_id = Column(Uuid(as_uuid=True), ForeignKey("users.id"), primary_key=True)
+    issuer = Column(String(500), nullable=False)
+    subject = Column(String(255), nullable=False)
+    local_login_disabled = Column(Boolean, nullable=False, default=False)
+    confirmed = Column(Boolean, nullable=False, default=False)
+    __table_args__ = (UniqueConstraint("issuer", "subject", name="uq_oidc_identity"),)
+
+
+class OidcFlow(Base):
+    __tablename__ = "oidc_flows"
+    state_sha256 = Column(String(64), primary_key=True)
+    browser_secret_sha256 = Column(String(64), nullable=False)
+    verifier = Column(String(128), nullable=False)
+    nonce = Column(String(128), nullable=False)
+    config_sha256 = Column(String(64), nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=False, index=True)

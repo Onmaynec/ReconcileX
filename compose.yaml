@@ -53,8 +53,6 @@ services:
       DB_USER: reconcilex
       DB_PASSWORD: ${DB_PASSWORD:-}
       DB_PASSWORD_FILE: ""
-      JWT_SECRET: ${JWT_SECRET:-}
-      JWT_SECRET_FILE: ""
       <<: *storage_env
       DEMO_PASSWORD: ${DEMO_PASSWORD:-}
       RISK_THRESHOLD_MINOR: ${RISK_THRESHOLD_MINOR:-10000000}
@@ -65,7 +63,10 @@ services:
     networks: [backend]
   api:
     build: .
-    environment: *app_env
+    environment:
+      <<: *app_env
+      JWT_SECRET: ${JWT_SECRET:-}
+      JWT_SECRET_FILE: ""
     ports: ["127.0.0.1:8000:8000"]
     depends_on:
       migrate: {condition: service_completed_successfully}

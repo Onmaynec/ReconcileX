@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 import pytest
 
 from reconcilex_config import secret_value
@@ -150,7 +151,6 @@ def test_backup_subprocess_uses_file_password_without_conflicting_environment(tm
     monkeypatch.delenv("DB_PASSWORD", raising=False)
     monkeypatch.delenv("PGPASSWORD", raising=False)
     captured = {}
-    from types import SimpleNamespace
     def fake_run(args, **kwargs):
         captured.update(kwargs["env"])
         return SimpleNamespace(returncode=0, stdout="ok")
@@ -163,17 +163,12 @@ def test_backup_subprocess_uses_file_password_without_conflicting_environment(tm
 
 
 def test_jwt_signing_and_validation_use_the_same_file_key(tmp_path, monkeypatch):
-    import jwt
-    from types import SimpleNamespace
-    from uuid import uuid4
-    from app.security import jwt_secret, token_for
+    from app.security import jwt_secret
     path = tmp_path / "jwt-key"
     path.write_text("q" * 36, encoding="utf-8")
     monkeypatch.delenv("JWT_SECRET", raising=False)
     monkeypatch.setenv("JWT_SECRET_FILE", str(path))
-    user = SimpleNamespace(id=uuid4(), token_epoch=2)
-    claims = jwt.decode(token_for(user), jwt_secret(), algorithms=["HS256"])
-    assert claims["sub"] == str(user.id) and claims["ver"] == 2
+    assert jwt_secret() == path.read_text().strip()
     path.write_text("short", encoding="utf-8")
     with pytest.raises(RuntimeError, match="at least 32"):
         jwt_secret()

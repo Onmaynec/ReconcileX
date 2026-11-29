@@ -175,8 +175,8 @@ def role_scope(isolated_role_database):
         result = {
             "suffix": suffix, "admin": admin.id,
             "users": {role: account.id for role, account in users.items()},
-            "tokens": {"admin": token_for(admin), **{
-                role: token_for(account) for role, account in users.items()}},
+            "tokens": {"admin": token_for(admin, db), **{
+                role: token_for(account, db) for role, account in users.items()}},
             "source_a": source_a.id, "source_b": source_b.id, "unrelated": unrelated.id,
             "period": period.id, "open_period": open_period.id,
             "profile": profile.id, "rule": rule.id, "batch_a": batch_a.id,

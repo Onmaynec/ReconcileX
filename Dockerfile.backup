@@ -1,5 +1,5 @@
 FROM postgres:16-bookworm
-RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-boto3 ca-certificates \
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends python3 python3-boto3 ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 COPY ops/backup.py /opt/reconcilex/backup.py
 COPY ops/offsite.py ops/integrity.py ops/recovery.py /opt/reconcilex/ops/

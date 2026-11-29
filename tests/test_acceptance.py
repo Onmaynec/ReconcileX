@@ -52,7 +52,7 @@ def setup():
                 db.add(SourceGrant(source_id=src.id, user_id=user.id))
         IDs = {"source": source.id, "euro": euro.id, "period": period.id,
                "profile": profile.id, "eu_profile": eu_profile.id, "rule": rule.id}
-        tokens = {role: token_for(user) for role, user in users.items()}
+        tokens = {role: token_for(user, db) for role, user in users.items()}
     return IDs, tokens
 
 
@@ -211,7 +211,7 @@ def test_at05_at06_at07_at08_at10_at11_at12(setup):
                     password_hash=hash_password("test-test-password"), role="auditor")
         db.add(lone)
         db.flush()
-        lone_token = token_for(lone)
+        lone_token = token_for(lone, db)
         batch_id = db.scalar(select(ImportBatch.id).where(
             ImportBatch.source_id == ids["source"]).limit(1))
     denied = client.get(f"/api/v1/imports/{batch_id}/file",
@@ -519,7 +519,7 @@ def test_at07_self_approval_denied_even_after_role_change(setup):
         db.flush()
         db.add(SourceGrant(source_id=ids["source"], user_id=author.id))
         author_id = author.id
-        author_token = token_for(author)
+        author_token = token_for(author, db)
     proposed = client.post("/api/v1/match-groups",
                            headers={"Authorization": "Bearer " + author_token,
                                     "Idempotency-Key": "self-approval-check-0001"},
@@ -585,7 +585,7 @@ def test_operator_cannot_read_ungranted_source(setup):
         db.add(limited)
         db.flush()
         db.add(SourceGrant(user_id=limited.id, source_id=ids["source"]))
-        limited_token = token_for(limited)
+        limited_token = token_for(limited, db)
     auth = {"Authorization": "Bearer " + limited_token}
     result = client.get("/api/v1/records", params={
         "source_id": str(ids["euro"]), "period_id": str(ids["period"])

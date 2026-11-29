@@ -113,8 +113,8 @@ def run_benchmark(pairs=80000, internal_extra=20000, external_extra=0,
             ))
         db.flush()
         source_id, period_id, profile_id = source.id, period.id, profile.id
-        operator_token = token_for(operator)
-        controller_token = token_for(controller)
+        operator_token = token_for(operator, db)
+        controller_token = token_for(controller, db)
     timeline["setup_ms"] = round((time.perf_counter() - start) * 1000, 3)
     client = TestClient(app)
 

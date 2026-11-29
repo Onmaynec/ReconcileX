@@ -35,13 +35,13 @@ from app.models import (
     AuditEvent, AuthAttempt, ImportBatch, ImportProfile, ImportRejection,
     IssueAssignment, MatchGroup, MatchMember, PeriodSnapshot,
     MatchRule, Period, Record, ReconcileIssue, ReconcileJob, JobLease, Source,
-    SourceGrant, User,
+    SourceGrant, User, MfaCredential, OidcIdentity,
 )
 from app.request_context import request_id
 from app.observability import configure_logging, metrics
 from app.security import (
     current_user, ensure_source, hash_password, require_role,
-    token_for, verify_password, ROLES, trusted_client_ip,
+    token_for, verify_password, ROLES, trusted_client_ip, digest, auth_attempts, auth_failed, auth_succeeded, DUMMY_PASSWORD_HASH,
 )
 from app.service import (
     approve_group, audit, build_report, cancel_group, close_period,
@@ -49,6 +49,10 @@ from app.service import (
     locked_period, reopen_period, submit_job,
 )
 from app.storage import get_original, put_original, lock_original_writes
+from app.mfa import consume_code, mandatory_roles
+from app.keyring import read_keyring, signing_keys
+from app.oidc import settings as oidc_settings
+from app.enterprise import router as enterprise_router
 
 def valid_trusted_hosts(raw):
     """Parse explicit deployment hosts; '*' defeats Host-header validation."""
@@ -196,40 +200,36 @@ def group_info(group):
 class LoginBody(BaseModel):
     username: str = Field(min_length=1, max_length=100)
     password: str = Field(min_length=1, max_length=200)
+    otp: str | None = Field(default=None, max_length=12)
 
 
 @app.post("/api/v1/auth/token")
 def login(body: LoginBody, request: Request, db=Depends(get_db)):
-    """DB-backed 5 failures/60s limit for username + originating connection."""
-    # Behind TLS proxy, trust X-Real-IP only from the pinned proxy address.
-    # A caller-supplied forwarded header from any other peer is ignored.
-    key = hashlib.sha256(
-        (trusted_client_ip(request) + "|" + body.username.lower())
-        .encode("utf-8")).hexdigest()
-    # PostgreSQL advisory lock makes first-attempt insert safe under concurrency.
-    if db.bind.dialect.name == "postgresql":
-        lock_key = int.from_bytes(bytes.fromhex(key)[:8], "big", signed=True)
-        db.execute(text("SELECT pg_advisory_xact_lock(:lock_key)"), {"lock_key": lock_key})
-    attempt = db.scalar(select(AuthAttempt).where(AuthAttempt.key == key).with_for_update())
-    now = datetime.now(timezone.utc)
-    if attempt and (now - attempt.window_start).total_seconds() < 60 and attempt.attempts >= 5:
-        raise HTTPException(429, "Too many login attempts. Retry after 60 seconds",
-                            headers={"Retry-After": "60"})
-    user = db.scalar(select(User).where(User.username == body.username))
-    if not user or not user.enabled or not verify_password(body.password, user.password_hash):
-        if attempt is None:
-            db.add(AuthAttempt(key=key, attempts=1, window_start=now))
-        elif (now - attempt.window_start).total_seconds() >= 60:
-            attempt.attempts = 1
-            attempt.window_start = now
-        else:
-            attempt.attempts += 1
-        db.commit()
-        raise HTTPException(401, "Invalid credentials")
-    if attempt:
-        db.delete(attempt)
+    """Password and, when enrolled, one-time TOTP. Shared account/IP counters."""
+    rows = auth_attempts(db, [digest("login:account:" + body.username.casefold()),
+                             digest("login:ip:" + trusted_client_ip(request) + ":" + body.username.casefold())])
+    user = db.scalar(select(User).where(User.username == body.username).with_for_update())
+    identity = db.get(OidcIdentity, user.id) if user else None
+    eligible = (user and user.enabled and not user.is_service
+                and not (identity and identity.confirmed and identity.local_login_disabled))
+    password_valid = verify_password(body.password, user.password_hash if eligible else DUMMY_PASSWORD_HASH)
+    valid = bool(eligible and password_valid)
+    method = "password"
+    if valid:
+        credential = db.get(MfaCredential, user.id)
+        if credential and credential.enabled:
+            valid = consume_code(credential, body.otp)
+            method = "totp"
+    if not valid:
+        audit(db, None, "security.login_failed", "Authentication", "password")
+        auth_failed(db, rows)
+        raise HTTPException(401, "Invalid credentials or second factor")
+    auth_succeeded(db, rows)
+    token = token_for(user, db, method)
+    audit(db, user, "security.login", "User", user.id, {"method": method})
     db.commit()
-    return {"access_token": token_for(user), "token_type": "bearer", "role": user.role}
+    return {"access_token": token, "token_type": "bearer", "role": user.role,
+            "mfa_enrollment_required": method == "password" and user.role in mandatory_roles()}
 
 
 class PasswordChangeBody(BaseModel):
@@ -288,6 +288,8 @@ def list_sources(user=Depends(current_user), db=Depends(get_db)):
     if user.role != "admin":
         stmt = stmt.join(SourceGrant, SourceGrant.source_id == Source.id).where(
             SourceGrant.user_id == user.id)
+    if user.is_service:
+        stmt = stmt.where(Source.id.in_(user._token_source_ids))
     return [{"id": str(s.id), "name": s.name, "account": s.account, "currency": s.currency}
             for s in db.scalars(stmt)]
 
@@ -341,6 +343,8 @@ def admin_reset_password(user_id: UUID, body: ResetPasswordBody,
         account = db.scalar(select(User).where(User.id == user_id).with_for_update())
         if not account:
             raise HTTPException(404, "User not found")
+        if account.is_service or account.role == "security_admin":
+            raise HTTPException(403, "Security principal cannot be reset here")
         if verify_password(body.new_password, account.password_hash):
             raise HTTPException(400, "New password must differ")
         account.password_hash = hash_password(body.new_password)
@@ -362,6 +366,8 @@ def admin_disable_user(user_id: UUID, user=Depends(current_user),
         account = db.scalar(select(User).where(User.id == user_id).with_for_update())
         if not account:
             raise HTTPException(404, "User not found")
+        if account.is_service or account.role == "security_admin":
+            raise HTTPException(403, "Security principal cannot be managed here")
         if account.id == user.id:
             raise HTTPException(409, "Cannot disable your own administrator account")
         if account.role == "admin" and account.enabled and sum(
@@ -384,6 +390,8 @@ def admin_enable_user(user_id: UUID, user=Depends(current_user),
         account = db.scalar(select(User).where(User.id == user_id).with_for_update())
         if not account:
             raise HTTPException(404, "User not found")
+        if account.is_service or account.role == "security_admin":
+            raise HTTPException(403, "Security principal cannot be managed here")
         if not account.enabled:
             account.enabled = True
             audit(db, user, "user.enabled", "User", account.id,
@@ -400,8 +408,11 @@ class GrantBody(BaseModel):
 def grant_source(body: GrantBody, user=Depends(current_user), db=Depends(get_db)):
     require_role(user, "admin")
     with transaction(db):
-        if not db.get(User, body.user_id) or not db.get(Source, body.source_id):
+        target = db.get(User, body.user_id)
+        if not target or not db.get(Source, body.source_id):
             raise HTTPException(404, "User or source not found")
+        if target.role == "security_admin":
+            raise HTTPException(403, "Security principals cannot receive financial grants")
         existing = db.scalar(select(SourceGrant).where(
             SourceGrant.user_id == body.user_id, SourceGrant.source_id == body.source_id))
         if existing:
@@ -513,9 +524,16 @@ def create_period(body: PeriodBody, user=Depends(current_user), db=Depends(get_d
 
 @app.get("/api/v1/periods")
 def list_periods(user=Depends(current_user), db=Depends(get_db)):
+    stmt = select(Period).order_by(Period.start_date)
+    if user.is_service:
+        granted = select(SourceGrant.source_id).where(SourceGrant.user_id == user.id,
+                                                      SourceGrant.source_id.in_(user._token_source_ids))
+        visible = select(ImportBatch.period_id).where(ImportBatch.source_id.in_(granted)).union(
+            select(ImportRejection.period_id).where(ImportRejection.source_id.in_(granted)))
+        stmt = stmt.where(Period.id.in_(visible))
     return [{"id": str(p.id), "name": p.name, "status": p.status,
              "start_date": p.start_date.isoformat(), "end_date": p.end_date.isoformat()}
-            for p in db.scalars(select(Period).order_by(Period.start_date))]
+            for p in db.scalars(stmt)]
 
 
 class RuleBody(BaseModel):
@@ -831,6 +849,8 @@ def job_status(job_id: UUID, user=Depends(current_user), db=Depends(get_db)):
     # Only the submitting user or an administrator can read job metadata.
     if job.created_by != user.id and user.role != "admin":
         raise HTTPException(403, "Job not accessible")
+    for rule in job.rules_snapshot:
+        ensure_source(db, user, UUID(rule["source_id"]))
     lease = db.get(JobLease, job.id)
     return {"id": str(job.id), "state": job.state, "attempts": job.attempts, "error": job.error,
             "retry_count": job.retry_count, "available_at": job.available_at,
@@ -937,7 +957,10 @@ def get_match(group_id: UUID, user=Depends(current_user), db=Depends(get_db)):
     ensure_source(db, user, group.source_id)
     member_ids = db.scalars(select(MatchMember.record_id).where(
         MatchMember.group_id == group_id)).all()
-    records = db.scalars(select(Record).where(Record.id.in_(member_ids))).all()
+    records = db.scalars(select(Record).where(Record.id.in_(member_ids),
+                         Record.source_id == group.source_id, Record.period_id == group.period_id)).all()
+    if len(records) != len(member_ids):
+        raise HTTPException(500, "Match group source integrity check failed")
     info = group_info(group)
     info["original_rows"] = [record_info(r) for r in records]
     return info
@@ -1003,9 +1026,13 @@ def period_report(period_id: UUID, user=Depends(current_user), db=Depends(get_db
     else:
         allowed = set(db.scalars(select(SourceGrant.source_id).where(
             SourceGrant.user_id == user.id)).all())
+    if user.is_service:
+        allowed &= user._token_source_ids
     rows = report["by_source"]
     if allowed is not None:
         rows = [r for r in rows if UUID(r["source_id"]) in allowed]
+    if user.is_service and not rows:
+        raise HTTPException(403, "Period outside token source scope")
     return {
         "period_id": report["period_id"], "period_name": report["period_name"],
         "status": period.status, "snapshot_sha256": period.snapshot_sha256
@@ -1074,6 +1101,14 @@ def live():
 @app.get("/health/ready")
 def ready(db=Depends(get_db)):
     db.execute(text("SELECT 1"))
+    try:
+        signing_keys()
+        mandatory_roles()
+        read_keyring("MFA_KEYRING", required=bool(os.getenv("MFA_REQUIRED_ROLES")) or bool(
+            db.scalar(select(MfaCredential.user_id).where(MfaCredential.enabled.is_(True)).limit(1))), fernet=True)
+        oidc_settings()
+    except RuntimeError:
+        raise HTTPException(503, "Security configuration is unavailable") from None
     return {"status": "ready"}
 
 
@@ -1162,3 +1197,6 @@ def get_rejected_original(rejection_id: UUID, user=Depends(current_user),
     return Response(data, media_type="application/octet-stream",
                     headers={"Cache-Control": "no-store",
                              "Content-Disposition": "attachment; filename=rejected.bin"})
+
+
+app.include_router(enterprise_router, prefix="/api/v1")

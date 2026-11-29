@@ -45,7 +45,7 @@ def test_analyst_cannot_access_original_file():
                 SourceGrant.source_id == source.id,
                 SourceGrant.user_id == analyst.id)):
             db.add(SourceGrant(source_id=source.id, user_id=analyst.id))
-        token = token_for(analyst)
+        token = token_for(analyst, db)
         example = db.scalar(select(ImportBatch.id).where(
             ImportBatch.source_id == source.id).limit(1))
     assert example is not None

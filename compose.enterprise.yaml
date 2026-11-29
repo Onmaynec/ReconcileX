@@ -1,0 +1,26 @@
+# Optional external secret-agent directory, read only in the API container.
+# Use an agent (e.g. Vault Agent) with its own short-lived identity on the host.
+services:
+  api:
+    environment:
+      JWT_SECRET: ""
+      JWT_SECRET_FILE: ""
+      JWT_KEYRING_FILE: /run/reconcilex-enterprise/jwt_keyring.json
+      MFA_KEYRING_FILE: /run/reconcilex-enterprise/mfa_keyring.json
+      MFA_REQUIRED_ROLES: ${MFA_REQUIRED_ROLES:-operator,controller,analyst,auditor,admin,security_admin}
+      OIDC_ENABLED: ${OIDC_ENABLED:-0}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET_FILE: /run/reconcilex-enterprise/oidc_client_secret
+      OIDC_AUTHORIZATION_ENDPOINT: ${OIDC_AUTHORIZATION_ENDPOINT:-}
+      OIDC_TOKEN_ENDPOINT: ${OIDC_TOKEN_ENDPOINT:-}
+      OIDC_JWKS_URI: ${OIDC_JWKS_URI:-}
+      OIDC_REDIRECT_URI: ${OIDC_REDIRECT_URI:-}
+      OIDC_REQUIRED_ACR: ${OIDC_REQUIRED_ACR:-}
+    volumes:
+      - type: bind
+        source: ${ENTERPRISE_SECRETS_DIR:?set_ENTERPRISE_SECRETS_DIR}
+        target: /run/reconcilex-enterprise
+        read_only: true
+        bind:
+          create_host_path: false

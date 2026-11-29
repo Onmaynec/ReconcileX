@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.12.0 — Enterprise Security
+
+- Управляемые DB-сессии JWT с kid/issuer/audience и индивидуальным отзывом; прежние stateless JWT недействительны.
+- Зашифрованная TOTP, ограниченный bootstrap, блокировка replay, rate limit по аккаунту/IP, обязательная MFA для security_admin.
+- OIDC authorization code/PKCE с явным issuer, TLS/JWKS/nonce/ACR и двухсторонней привязкой.
+- Разделены финансовый admin, security_admin и контролёр; scoped read-only сервисные токены с TTL и ограничением источников.
+- Внешняя файловая инъекция Vault Agent, ротация signing/MFA; отзыв восстановленных credentials при DR.
+- Закрытая матрица API, SCA/SAST, Trivy/SBOM и TLS с проверкой доверия. Миграция 0007. Внешняя production-приёмка остаётся в #4.
+
 ## 0.11.0 — Reliability & Disaster Recovery
 
 - Fenced lease и независимый DB heartbeat, ограниченный retry с backoff, dead-letter, восстановление после завершения worker и потери PostgreSQL-соединения. Сохранение текущих RBAC и атомарности.

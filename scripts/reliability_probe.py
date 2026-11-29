@@ -17,7 +17,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["fail", "recover"])
     args = parser.parse_args()
-    with SessionLocal() as db:
+    with SessionLocal.begin() as db:
         source = db.scalar(select(Source).where(Source.name == "demo-rouble"))
         profile = db.scalar(select(ImportProfile).where(ImportProfile.source_id == source.id,
                                                        ImportProfile.name == "demo-csv"))
@@ -25,7 +25,7 @@ def main():
         actor = db.scalar(select(User).where(User.username == "operator"))
         data = {"source_id": str(source.id), "profile_id": str(profile.id),
                 "period_id": str(period.id), "kind": "external"}
-        auth = {"Authorization": "Bearer " + token_for(actor)}
+        auth = {"Authorization": "Bearer " + token_for(actor, db)}
     def request():
         with TestClient(app, raise_server_exceptions=False) as client:
             return client.post("/api/v1/imports/commit", data=data, headers=auth,

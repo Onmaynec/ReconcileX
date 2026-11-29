@@ -198,3 +198,8 @@ File-backed secrets не заменяют Vault/KMS, права на хосте 
 ### Обновление и восстановление v0.11.0
 
 Перед обновлением выполните backup/verify/restore-check, приостановите запись и остановите старые API, worker и backup. Сохраните volumes. Примените миграцию 0006_worker_reliability и поднимите новый стек; проверьте health, очередь и исходники. Не используйте down -v. Новые операции `ops.originals`, `recover`, `offsite-recover` и параметры RPO/RTO, COMPLIANCE Object Lock, retry описаны в [руководстве по восстановлению](RECOVERY.md).
+
+
+### Обновление v0.12.0
+
+Остановите старые процессы, сохраните проверенный архив, примените 0007, обновите API/worker. Всем людям нужно повторно войти. Подключение внешней agent-директории, offline bootstrap и ротация: [ENTERPRISE_SECURITY.md](ENTERPRISE_SECURITY.md). Не используйте downgrade для отмены MFA; восстановите проверенный предыдущий архив в новом окружении.
