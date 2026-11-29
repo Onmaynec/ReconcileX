@@ -1,6 +1,8 @@
 services:
   tls-proxy:
-    image: nginx:1.27-alpine
+    build:
+      context: .
+      dockerfile: Dockerfile.tls
     ports:
       - "443:443"
     volumes:

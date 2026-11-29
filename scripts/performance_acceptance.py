@@ -44,8 +44,8 @@ def six_formats(rows, preview_rows, runs):
                       role="operator")
         db.add(second)
         db.flush()
-        token = token_for(user)
-        second_token = token_for(second)
+        token = token_for(user, db)
+        second_token = token_for(second, db)
         sources, periods, profiles = {}, {}, []
         for spec in FORMATS:
             key, month = spec["source"], spec["month"]

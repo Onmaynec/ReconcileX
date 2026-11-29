@@ -150,5 +150,5 @@ with engine.connect() as connection:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--from-tag", default="v0.10.0")
+    parser.add_argument("--from-tag", default="v0.11.0")
     verify(parser.parse_args().from_tag)

@@ -19,7 +19,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 import boto3
 from botocore.config import Config
@@ -351,6 +351,16 @@ def status(max_age_hours):
         result["offsite"] = offsite.check_recent(
             latest, float(os.getenv("OFFSITE_MAX_AGE_HOURS", str(max_age_hours))))
     print(json.dumps(result), flush=True)
+
+
+class NoAlertRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None  # never send even metadata to an unconfigured origin
+
+
+def urlopen(request, timeout):
+    # HTTPS URL validated by send_alert; redirects are disabled.
+    return build_opener(NoAlertRedirect()).open(request, timeout=timeout)
 
 
 def send_alert(event):

@@ -63,8 +63,8 @@ def scope():
             "a": src_a.id, "b": src_b.id, "period": period.id,
             "profile_b": profile_b.id,
             "users": {role: account.id for role, account in users.items()},
-            "tokens": {"admin": token_for(admin), **{
-                role: token_for(account) for role, account in users.items()}},
+            "tokens": {"admin": token_for(admin, db), **{
+                role: token_for(account, db) for role, account in users.items()}},
             "password": secret, "suffix": suffix,
         }
     return result

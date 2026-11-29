@@ -4,9 +4,12 @@ on:
     branches: [main, "feat/**"]
   pull_request:
     branches: [main]
+permissions:
+  contents: read
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     services:
       postgres:
         image: postgres:16
@@ -37,6 +40,13 @@ jobs:
       - run: pip install ruff==0.11.5
       - run: ruff check app tests scripts ops migrations reconcilex_config.py --select E4,E7,E9,F821,F822,F823
       - run: python -m compileall -q app migrations tests ops scripts reconcilex_config.py
+      - name: Dependency audit and static analysis
+        run: |
+          mkdir -p /tmp/reconcilex-security
+          python -m venv /tmp/reconcilex-security-tools
+          /tmp/reconcilex-security-tools/bin/pip install pip-audit==2.10.1 bandit==1.9.4
+          /tmp/reconcilex-security-tools/bin/pip-audit --strict -r requirements.txt --format json --output /tmp/reconcilex-security/sca.json
+          /tmp/reconcilex-security-tools/bin/bandit -r app ops scripts reconcilex_config.py -ll -ii -f json -o /tmp/reconcilex-security/sast.json
       - name: Test v0.3 to v0.4 schema upgrade
         run: |
           alembic upgrade 0003_exceptions
@@ -51,8 +61,8 @@ jobs:
       - run: python -m app.demo_import --rows 120
       - run: python -m app.demo_import --rows 120
       - run: python -m pytest -q
-      - name: Verify v0.10.0 to v0.11.0 upgrade without financial data loss
-        run: python -m scripts.verify_upgrade --from-tag v0.10.0
+      - name: Verify v0.11.0 to v0.12.0 upgrade without financial data loss
+        run: python -m scripts.verify_upgrade --from-tag v0.11.0
       - name: Synthetic preview and database throughput protocol
         run: python -m scripts.benchmark --external 1000 --internal 1250 --preview 20000 --trials 3 --db-load --output /tmp/reconcilex-perf.json
       - uses: actions/upload-artifact@v4
@@ -143,6 +153,19 @@ jobs:
           echo "OFFSITE_S3_ACCESS_KEY_FILE=$GITHUB_WORKSPACE/.ci-secrets/offsite_access_key" >> "$GITHUB_ENV"
           echo "OFFSITE_S3_SECRET_KEY_FILE=$GITHUB_WORKSPACE/.ci-secrets/offsite_secret_key" >> "$GITHUB_ENV"
           echo "OFFSITE_MANIFEST_HMAC_KEY_FILE=$GITHUB_WORKSPACE/.ci-secrets/offsite_hmac_key" >> "$GITHUB_ENV"
+          mkdir -m 755 .ci-secrets/enterprise
+          python - <<'PYCODE'
+          import json
+          from pathlib import Path
+          from cryptography.fernet import Fernet
+          folder = Path(".ci-secrets/enterprise")
+          signing = Path(".ci-secrets/jwt_secret").read_text()
+          (folder / "jwt_keyring.json").write_text(json.dumps({"active": "default", "keys": {"default": signing}}))
+          (folder / "mfa_keyring.json").write_text(json.dumps({"active": "ci", "keys": {"ci": Fernet.generate_key().decode()}}))
+          PYCODE
+          chmod 444 .ci-secrets/enterprise/*
+          echo "ENTERPRISE_SECRETS_DIR=$GITHUB_WORKSPACE/.ci-secrets/enterprise" >> "$GITHUB_ENV"
+          echo "MFA_REQUIRED_ROLES=security_admin" >> "$GITHUB_ENV"
       - name: Validate file-backed secret deployment profiles
         run: |
           for tls in "" "-f compose.tls.yaml"; do
@@ -150,6 +173,9 @@ jobs:
             docker compose -f compose.yaml -f compose.secrets.yaml -f compose.offsite.yaml $tls config -q
             docker compose -f compose.yaml -f compose.secrets.yaml -f compose.offsite.yaml -f compose.offsite.secrets.yaml $tls config -q
           done
+          docker compose -f compose.yaml -f compose.secrets.yaml -f compose.enterprise.yaml config -q
+          docker compose -f compose.yaml -f compose.secrets.yaml -f compose.enterprise.yaml -f compose.tls.yaml -f compose.offsite.yaml -f compose.offsite.secrets.yaml config -q
+          docker compose -f compose.yaml -f compose.secrets.yaml -f compose.enterprise.yaml config --format json | python -c 'import json,sys; s=json.load(sys.stdin)["services"]; assert s["api"]["environment"]["JWT_KEYRING_FILE"].endswith("jwt_keyring.json"); assert all("JWT_SECRET" not in s[n]["environment"] and "JWT_KEYRING_FILE" not in s[n]["environment"] for n in ("worker","migrate","backup"))'
           docker compose -f compose.yaml -f compose.secrets.yaml config --format json | python -c 'import json,sys; services=json.load(sys.stdin)["services"]; assert all(not services[n]["environment"]["DATABASE_URL"] and not services[n]["environment"]["DB_PASSWORD"] and services[n]["environment"]["DB_PASSWORD_FILE"]=="/run/secrets/db_password" for n in ("api","migrate","worker")); assert not services["backup"]["environment"]["PGPASSWORD"]'
         env:
           OFFSITE_S3_ENDPOINT: https://offsite.example.invalid
@@ -174,43 +200,56 @@ jobs:
           OFFSITE_MANIFEST_HMAC_KEY: test-only-signing-secret-with-32-characters
 
       - name: Build runtime image
-        run: docker compose -f compose.yaml -f compose.secrets.yaml build api worker backup
+        run: docker compose -f compose.yaml -f compose.secrets.yaml -f compose.tls.yaml -f compose.dr-lab.yaml build api worker backup postgres dr-postgres tls-proxy
 
       - name: Smoke test the complete Compose stack with mounted secrets
         run: |
           dc="docker compose -f compose.yaml -f compose.secrets.yaml"
           $dc up -d --wait --wait-timeout 180
           curl --retry 20 --retry-all-errors --retry-delay 2 --max-time 5 --fail --silent --show-error http://127.0.0.1:8000/health/ready
-          $dc run --rm api python -c 'from app.api import app; assert app.version == "0.11.0"'
+          $dc run --rm api python -c 'from app.api import app; assert app.version == "0.12.0"'
           $dc run --rm api python -m app.seed
           $dc run --rm api python -m app.demo_import --rows 120
           $dc run --rm api python -m app.demo_import --rows 120
           curl --fail --silent --show-error -H 'Content-Type: application/json' \
             --data '{"username":"operator","password":"demo-test-password"}' http://127.0.0.1:8000/api/v1/auth/token \
             | python -c 'import json,sys; assert json.load(sys.stdin)["access_token"]'
+          test "$($dc run --rm --no-deps --entrypoint id backup -u)" = "999"
+          test "$($dc run --rm --no-deps --entrypoint id backup -g)" = "999"
           $dc run --rm backup once
           $dc run --rm backup verify
           $dc run --rm backup restore-check
           $dc run --rm backup status --max-age-hours 36
         env:
           DEMO_PASSWORD: demo-test-password
+      - name: Enterprise file-mounted keyrings and MFA HTTP smoke
+        run: |
+          dc="docker compose -f compose.yaml -f compose.secrets.yaml -f compose.enterprise.yaml"
+          $dc up -d --force-recreate --no-deps api
+          curl --retry 20 --retry-all-errors --retry-delay 2 --max-time 5 --fail --silent --show-error http://127.0.0.1:8000/health/ready
+          $dc run --rm --no-deps -e BOOTSTRAP_PASSWORD="$CI_ENTERPRISE_PASSWORD" api python -m ops.security_admin bootstrap --username ci-security-admin
+          python -m scripts.enterprise_smoke
+        env:
+          CI_ENTERPRISE_PASSWORD: ci-only-enterprise-admin-password-2026
+          MFA_REQUIRED_ROLES: security_admin
       - name: TLS proxy smoke and per-client login throttling
         run: |
           mkdir -p certs
           trap 'rm -rf certs' EXIT
           openssl req -x509 -nodes -newkey rsa:2048 -days 1 \
             -keyout certs/privkey.pem -out certs/fullchain.pem \
-            -subj "/CN=localhost"
-          docker compose -f compose.yaml -f compose.secrets.yaml -f compose.tls.yaml up -d tls-proxy
-          curl --insecure --retry 20 --retry-all-errors --retry-delay 2 \
+            -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
+          docker compose -f compose.yaml -f compose.secrets.yaml -f compose.enterprise.yaml -f compose.tls.yaml up -d tls-proxy
+          curl --cacert certs/fullchain.pem --retry 20 --retry-all-errors --retry-delay 2 \
             --max-time 5 --fail --silent --show-error https://localhost/health/ready
-          headers=$(curl --insecure -sS -D - -o /dev/null https://localhost/health/ready)
+          if curl --silent --fail --max-time 5 https://localhost/health/ready; then exit 1; fi
+          headers=$(curl --cacert certs/fullchain.pem -sS -D - -o /dev/null https://localhost/health/ready)
           echo "$headers" | grep -qi '^strict-transport-security:'
           echo "$headers" | grep -qi '^x-frame-options: DENY'
           echo "$headers" | grep -qi '^permissions-policy:'
           last_status=0
           for attempt in $(seq 1 8); do
-            last_status=$(curl --insecure -sS -o /dev/null -w '%{http_code}' \
+            last_status=$(curl --cacert certs/fullchain.pem -sS -o /dev/null -w '%{http_code}' \
               -H 'Content-Type: application/json' \
               -H 'X-Real-IP: 203.0.113.77' \
               --data '{"username":"tls-rate-limit-probe","password":"invalid-test-secret"}' \
@@ -224,7 +263,7 @@ jobs:
       - name: Real S3 outage and independent disaster recovery lab
         run: |
           set -o pipefail
-          dc="docker compose -f compose.yaml -f compose.secrets.yaml -f compose.tls.yaml -f compose.dr-lab.yaml"
+          dc="docker compose -f compose.yaml -f compose.secrets.yaml -f compose.enterprise.yaml -f compose.tls.yaml -f compose.dr-lab.yaml"
           $dc stop backup worker silo
           $dc run --rm --no-deps api python -m scripts.reliability_probe fail
           $dc up -d --wait --wait-timeout 90 silo
@@ -238,19 +277,42 @@ jobs:
           test "$(docker inspect -f '{{.State.Running}}' "$($dc ps -aq silo)")" = false
           $dc run --rm --no-deps backup recover | tee /tmp/reconcilex-dr-output.log
           grep '^{"event": "recovery_verified"' /tmp/reconcilex-dr-output.log > /tmp/reconcilex-dr-report.json
-          python -c 'import json; r=json.load(open("/tmp/reconcilex-dr-report.json")); assert r["objects"] >= 7 and r["references"] >= 7 and r["counts"]["records"] == 121 and r["counts"]["groups"] > 0 and r["counts"]["snapshots"] >= 1 and not any(r["checks"].values()) and r["activated"] is False and r["lab"] is True and r["rto_restore_seconds"] > 0'
+          python -c 'import json; r=json.load(open("/tmp/reconcilex-dr-report.json")); assert r["objects"] >= 7 and r["references"] >= 7 and r["counts"]["records"] == 121 and r["counts"]["groups"] > 0 and r["counts"]["snapshots"] >= 1 and not any(r["checks"].values()) and r["activated"] is False and r["restored_credentials_revoked"] is True and r["lab"] is True and r["rto_restore_seconds"] > 0'
       - uses: actions/upload-artifact@v4
         with:
           name: reconcilex-disaster-recovery-lab
           path: /tmp/reconcilex-dr-report.json
           retention-days: 14
+      - name: Scan built and deployed container images; generate SBOMs
+        run: |
+          set -o pipefail
+          mkdir -p /tmp/reconcilex-security
+          curl --fail --location --retry 3 https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-64bit.tar.gz -o /tmp/trivy.tar.gz
+          echo 'bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf  /tmp/trivy.tar.gz' | sha256sum -c -
+          tar -xzf /tmp/trivy.tar.gz -C /tmp trivy
+          /tmp/trivy image --download-db-only --timeout 10m --db-repository public.ecr.aws/aquasecurity/trivy-db:2 --db-repository ghcr.io/aquasecurity/trivy-db:2
+          dc="docker compose -f compose.yaml -f compose.secrets.yaml -f compose.enterprise.yaml -f compose.tls.yaml -f compose.dr-lab.yaml"
+          for service in api backup postgres silo tls-proxy dr-postgres dr-silo; do
+            image=$($dc ps -aq "$service" | head -1 | xargs -r docker inspect -f '{{.Image}}')
+            test -n "$image"
+            /tmp/trivy image --skip-db-update --scanners vuln --severity HIGH,CRITICAL --format json --output "/tmp/reconcilex-security/container-$service.json" --timeout 10m "$image"
+            /tmp/trivy image --skip-db-update --scanners vuln --format cyclonedx --output "/tmp/reconcilex-security/sbom-$service.cdx.json" --timeout 10m "$image"
+          done
+          python -m scripts.security_gate /tmp/reconcilex-security/container-*.json | tee /tmp/reconcilex-security/container-summary.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reconcilex-security-evidence
+          path: /tmp/reconcilex-security/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Collect Compose diagnostics
         if: failure() && steps.prepare_secrets.outcome == 'success'
-        run: docker compose -f compose.yaml -f compose.secrets.yaml -f compose.tls.yaml -f compose.dr-lab.yaml logs --no-color --tail=150
+        run: docker compose -f compose.yaml -f compose.secrets.yaml -f compose.enterprise.yaml -f compose.tls.yaml -f compose.dr-lab.yaml logs --no-color --tail=150
         continue-on-error: true
       - name: Tear down smoke stack
         if: always() && steps.prepare_secrets.outcome == 'success'
-        run: docker compose -f compose.yaml -f compose.secrets.yaml -f compose.tls.yaml -f compose.dr-lab.yaml down -v
+        run: docker compose -f compose.yaml -f compose.secrets.yaml -f compose.enterprise.yaml -f compose.tls.yaml -f compose.dr-lab.yaml down -v
       - name: Remove disposable secrets
         if: always()
         run: rm -rf .ci-secrets certs

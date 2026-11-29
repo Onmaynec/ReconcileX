@@ -59,7 +59,7 @@ def test_backup_health_detects_stale_copy(monkeypatch, tmp_path):
 
 def test_s3_outage_does_not_commit_financial_records(monkeypatch):
     source_name = "demo-rouble"
-    with SessionLocal() as db:
+    with SessionLocal.begin() as db:
         source = db.scalar(select(Source).where(Source.name == source_name))
         period = db.scalar(select(Period).where(Period.name == "2026-08"))
         profile = db.scalar(select(ImportProfile).where(
@@ -69,7 +69,7 @@ def test_s3_outage_does_not_commit_financial_records(monkeypatch):
         baseline = db.scalar(select(func.count(Record.id)).where(
             Record.source_id == source.id, Record.period_id == period.id))
         source_id, profile_id, period_id = source.id, profile.id, period.id
-        authorization = {"Authorization": "Bearer " + token_for(operator)}
+        authorization = {"Authorization": "Bearer " + token_for(operator, db)}
 
     def raise_storage_error(key, data):
         raise ConnectionError("injected S3 storage outage")

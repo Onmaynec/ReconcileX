@@ -162,6 +162,11 @@ def recover(snapshot, manifest, *, destination=None, client=None, run=None, star
             return run(["psql", "--no-psqlrc", "--set", "ON_ERROR_STOP=1",
                         "--tuples-only", "--no-align", "--command", sql], database)
         count, checks, counts = verify_database(query, manifest)
+        # A backup predates some revocations. Invalidate all restored bearer
+        # credentials and pending OIDC exchanges BEFORE a target can be activated.
+        security_reset = query("SELECT to_regclass('login_sessions') IS NOT NULL").strip() == "t"
+        if security_reset:
+            query("BEGIN; UPDATE users SET token_epoch = token_epoch + 1; DELETE FROM oidc_flows; COMMIT;")
         # Jobs running at the recovery point have no live owners on a new server.
         # The dedicated target remains stopped; restart resolves expired leases.
         create = {"Bucket": bucket}
@@ -203,7 +208,7 @@ def recover(snapshot, manifest, *, destination=None, client=None, run=None, star
                 "rpo_snapshot_age_seconds": round(max(0, (wall_started - snapshot_time).total_seconds()), 3),
                 "rpo_basis": "backup_start" if "started_utc" in manifest else "legacy_backup_completion",
                 "rto_restore_seconds": round(time.monotonic() - started, 3), "lab": dest.lab,
-                "activated": False}
+                "activated": False, "restored_credentials_revoked": security_reset}
     except Exception:
         # Deliberately leave only newly created isolated resources for diagnosis;
         # never delete an existing service or automatically activate partial data.

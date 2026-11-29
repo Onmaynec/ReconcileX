@@ -103,6 +103,8 @@ def test_recovery_checks_new_bucket_and_database(destination, tmp_path):
             sql = args[-1]
             if sql == integrity.REFERENCES_SQL:
                 return json.dumps(manifest["objects"][0])
+            if "to_regclass" in sql:
+                return "t"
             if sql == integrity.SNAPSHOTS_SQL:
                 return ""
             if "json_build_object(" in sql:
@@ -111,6 +113,7 @@ def test_recovery_checks_new_bucket_and_database(destination, tmp_path):
         return ""
     result = recovery.recover(tmp_path, manifest, destination=destination, client=target, run=run)
     assert result["event"] == "recovery_verified" and result["activated"] is False
+    assert result["restored_credentials_revoked"] is True
     assert result["objects"] == result["references"] == 1
     assert result["database"].startswith("reconcilex_dr_") and result["bucket"].startswith("reconcilex-dr-test-")
     assert commands[0] == ("createdb", "postgres")

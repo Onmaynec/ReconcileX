@@ -53,12 +53,15 @@ def test_invalid_trusted_proxy_configuration_is_rejected(monkeypatch):
 
 
 def test_every_api_route_except_login_requires_current_user():
-    public_paths = {"/api/v1/auth/token"}
+    public_paths = {"/api/v1/auth/token", "/api/v1/auth/oidc/start", "/api/v1/auth/oidc/complete"}
     protected = [
         route for route in app.routes
         if isinstance(route, APIRoute) and route.path.startswith("/api/v1/")
         and route.path not in public_paths
     ]
+    from app.enterprise import router
+    protected.extend(route for route in router.routes if isinstance(route, APIRoute)
+                     and "/api/v1" + route.path not in public_paths)
     assert protected
     for route in protected:
         assert any(dependency.call is current_user
@@ -84,7 +87,7 @@ def role_accounts():
         accounts = {"admin": admin, **users}
         return {
             "ids": {role: account.id for role, account in accounts.items()},
-            "tokens": {role: token_for(account) for role, account in accounts.items()},
+            "tokens": {role: token_for(account, db) for role, account in accounts.items()},
         }
 
 
