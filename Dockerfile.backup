@@ -1,6 +1,7 @@
-FROM postgres:16-bookworm
-RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends python3 python3-boto3 ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+FROM postgres:16.16-alpine3.24
+# Backup has a dedicated Python entrypoint and never needs privilege escalation via gosu.
+RUN apk upgrade --no-cache && apk add --no-cache python3 py3-boto3 ca-certificates \
+    && rm -f /usr/local/bin/gosu
 COPY ops/backup.py /opt/reconcilex/backup.py
 COPY ops/offsite.py ops/integrity.py ops/recovery.py /opt/reconcilex/ops/
 COPY reconcilex_config.py /opt/reconcilex/reconcilex_config.py

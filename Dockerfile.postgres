@@ -1,0 +1,7 @@
+# Remain on PostgreSQL 16; Alpine security patches and native su-exec replace
+# the upstream gosu Go binary whose embedded stdlib has known fixed CVEs.
+FROM postgres:16.16-alpine3.24
+RUN apk upgrade --no-cache && apk add --no-cache su-exec \
+    && rm -f /usr/local/bin/gosu \
+    && ln -s "$(command -v su-exec)" /usr/local/bin/gosu \
+    && gosu postgres id -u

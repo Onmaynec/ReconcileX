@@ -7,7 +7,9 @@ x-storage-env: &storage_env
   S3_SECRET_KEY_FILE: ""
 services:
   postgres:
-    image: postgres:16-alpine
+    build:
+      context: .
+      dockerfile: Dockerfile.postgres
     environment:
       POSTGRES_DB: reconcilex
       POSTGRES_USER: reconcilex

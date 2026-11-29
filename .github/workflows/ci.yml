@@ -200,7 +200,7 @@ jobs:
           OFFSITE_MANIFEST_HMAC_KEY: test-only-signing-secret-with-32-characters
 
       - name: Build runtime image
-        run: docker compose -f compose.yaml -f compose.secrets.yaml build api worker backup
+        run: docker compose -f compose.yaml -f compose.secrets.yaml -f compose.tls.yaml -f compose.dr-lab.yaml build api worker backup postgres dr-postgres tls-proxy
 
       - name: Smoke test the complete Compose stack with mounted secrets
         run: |

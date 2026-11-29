@@ -2,7 +2,9 @@
 # Separate servers and volumes, deliberately test-only credentials, no host ports.
 services:
   dr-postgres:
-    image: postgres:16-alpine
+    build:
+      context: .
+      dockerfile: Dockerfile.postgres
     environment:
       POSTGRES_DB: postgres
       POSTGRES_USER: dr_lab
